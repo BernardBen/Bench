@@ -1,0 +1,20 @@
+# Swift Package Manager & Build Outputs
+.build/
+.build-*/
+.swiftpm/
+Package.resolved
+artifacts/
+*.app
+*.dmg
+
+# Xcode & IDE
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+.vscode/
+.idea/
+
+# macOS
+.DS_Store
+._*

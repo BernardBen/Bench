@@ -1,0 +1,111 @@
+import Foundation
+import IOKit
+
+protocol BluetoothBatteryProbing: Sendable {
+    func fetchDevices() async -> [BluetoothBatteryDevice]
+}
+
+final class LiveBluetoothBatteryProvider: BluetoothBatteryProbing {
+    func fetchDevices() async -> [BluetoothBatteryDevice] {
+        await Task.detached(priority: .utility) {
+            let pmsetText = Self.runCommand("/usr/bin/pmset", arguments: ["-g", "accps"], timeout: 3.0)
+                .flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let spData = Self.runCommand("/usr/sbin/system_profiler", arguments: ["SPBluetoothDataType", "-json"], timeout: 4.0)
+                ?? Data()
+
+            let pmsetEntries = PmsetAccessoryParser.parse(pmsetText)
+            let spEntries = SystemProfilerBluetoothParser.parse(spData)
+            let iokitEntries = Self.readIOKitBluetoothHIDEntries()
+
+            return BluetoothBatteryMerger.merge(
+                connectedBT: spEntries,
+                pmset: pmsetEntries,
+                iokit: iokitEntries
+            )
+        }.value
+    }
+
+    private static func readIOKitBluetoothHIDEntries() -> [IOKitBluetoothEntry] {
+        var entries: [IOKitBluetoothEntry] = []
+        var seenKeys = Set<String>()
+
+        for className in ["AppleDeviceManagementHIDEventService", "IOHIDDevice"] {
+            var iterator: io_iterator_t = 0
+            guard let matching = IOServiceMatching(className),
+                  IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
+                continue
+            }
+            defer { IOObjectRelease(iterator) }
+
+            while case let service = IOIteratorNext(iterator), service != 0 {
+                defer { IOObjectRelease(service) }
+                var propsRef: Unmanaged<CFMutableDictionary>?
+                guard IORegistryEntryCreateCFProperties(service, &propsRef, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+                      let props = propsRef?.takeRetainedValue() as? [String: Any] else {
+                    continue
+                }
+
+                let transport = props["Transport"] as? String ?? ""
+                // Strictly include Bluetooth / BLE transports; ignore USB, SPI, 2.4GHz dongles.
+                guard transport.localizedCaseInsensitiveContains("bluetooth") else { continue }
+                guard let percent = BatteryPercentageParser.read(props["BatteryPercent"]) else { continue }
+
+                let rawName = (props["Product"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !rawName.isEmpty else { continue }
+
+                let address = props["DeviceAddress"] as? String
+                let primaryUsage = (props["PrimaryUsage"] as? NSNumber)?.intValue
+                let dedupKey = BluetoothBatteryMerger.normalizeAddress(address)
+                    ?? BluetoothBatteryMerger.normalizeName(rawName)
+                guard seenKeys.insert(dedupKey).inserted else { continue }
+
+                entries.append(IOKitBluetoothEntry(
+                    name: rawName,
+                    address: address,
+                    percent: percent,
+                    primaryUsage: primaryUsage
+                ))
+            }
+        }
+
+        return entries
+    }
+
+    private static func runCommand(_ launchPath: String, arguments: [String], timeout: TimeInterval) -> Data? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: launchPath)
+        process.arguments = arguments
+
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in
+            done.signal()
+        }
+
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+
+        let readerHandle = pipe.fileHandleForReading
+        var outputData = Data()
+        let readGroup = DispatchGroup()
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            outputData = readerHandle.readDataToEndOfFile()
+            readGroup.leave()
+        }
+
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()
+            _ = done.wait(timeout: .now() + 0.5)
+            return nil
+        }
+        _ = readGroup.wait(timeout: .now() + 1.0)
+        return process.terminationStatus == 0 ? outputData : nil
+    }
+}
