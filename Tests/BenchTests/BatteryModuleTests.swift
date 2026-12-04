@@ -264,5 +264,14 @@ struct BatteryModuleTests {
         #expect(LogitechHIDPPCodec.deviceKind(forHIDPPType: 4, fallbackName: "T651") == .trackpad)
         #expect(LogitechHIDPPCodec.shortDisplayName("Wireless Mobile Mouse MX Anywhere 2S") == "MX Anywhere 2S")
         #expect(LogitechHIDPPCodec.shortDisplayName("Logitech Wireless Keyboard MX Keys") == "MX Keys")
+        #expect(LogitechHIDPPCodec.shortDisplayName("G304 LIGHTSPEED Wireless Gaming Mouse") == "G304")
+        #expect(LogitechHIDPPCodec.shortDisplayName("Logitech G304 Wireless Gaming Mouse") == "G304")
+        #expect(LogitechHIDPPCodec.shortDisplayName("G502 X PLUS LIGHTSPEED Wireless Gaming Mouse") == "G502 X PLUS")
+        #expect(LogitechHIDPPCodec.shortDisplayName("PRO X SUPERLIGHT Wireless Gaming Mouse") == "PRO X SUPERLIGHT")
+        #expect(LogitechHIDPPCodec.shortDisplayName("MX Mechanical Wireless Illuminated Performance Keyboard") == "MX Mechanical")
+        #expect(LogitechHIDPPCodec.shortDisplayName("Logitech K380 Multi-Device Bluetooth Keyboard") == "K380")
+        #expect(LogitechHIDPPCodec.shortDisplayName("Pebble M350 Wireless Mouse") == "Pebble M350")
+        #expect(LogitechHIDPPCodec.shortDisplayName("Apple Magic Mouse") == "Apple Magic Mouse")
+        #expect(LogitechHIDPPCodec.shortDisplayName("AirPods Pro") == "AirPods Pro")
     }
 }

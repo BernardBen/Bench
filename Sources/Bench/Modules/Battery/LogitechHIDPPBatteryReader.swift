@@ -88,30 +88,109 @@ enum LogitechHIDPPCodec {
         }
     }
 
-    /// Strips verbose Logitech firmware marketing prefixes (e.g. "Wireless Mobile Mouse MX Anywhere 2S" -> "MX Anywhere 2S").
+    /// Strips verbose Logitech firmware marketing prefixes & suffixes across
+    /// Unifying, Bolt, LIGHTSPEED, and Bluetooth devices
+    /// (e.g. "G304 LIGHTSPEED Wireless Gaming Mouse" -> "G304",
+    ///  "Wireless Mobile Mouse MX Anywhere 2S" -> "MX Anywhere 2S").
     static func shortDisplayName(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return trimmed }
+
         let prefixes = [
+            "Logitech ",
+            "Logi ",
+            "LIGHTSPEED Wireless Gaming Mouse ",
+            "LIGHTSPEED Wireless Gaming Keyboard ",
+            "LIGHTSPEED Wireless Gaming Headset ",
+            "LIGHTSPEED Wireless Mouse ",
+            "LIGHTSPEED Wireless Keyboard ",
+            "LIGHTSPEED ",
+            "Wireless Illuminated Performance Keyboard ",
+            "Wireless Mechanical Gaming Keyboard ",
+            "Wireless Mechanical Keyboard ",
             "Wireless Mobile Mouse ",
             "Wireless Touch Keyboard ",
             "Wireless Solar Keyboard ",
             "Wireless Illuminated Keyboard ",
             "Wireless Gaming Mouse ",
             "Wireless Gaming Keyboard ",
+            "Wireless Gaming Headset ",
+            "Wireless Ergonomic Mouse ",
+            "Wireless Vertical Mouse ",
             "Wireless Trackball ",
             "Wireless Mouse ",
             "Wireless Keyboard ",
+            "Bluetooth Mobile Mouse ",
             "Bluetooth Mouse ",
             "Bluetooth Keyboard ",
-            "Logitech "
+            "Gaming Mouse ",
+            "Gaming Keyboard ",
+            "Gaming Headset "
         ]
+
+        let suffixes = [
+            " LIGHTSPEED Wireless Gaming Mouse",
+            " LIGHTSPEED Wireless Gaming Keyboard",
+            " LIGHTSPEED Wireless Gaming Headset",
+            " LIGHTSPEED Wireless Mouse",
+            " LIGHTSPEED Wireless Keyboard",
+            " LIGHTSPEED Wireless",
+            " LIGHTSPEED",
+            " Wireless Illuminated Performance Keyboard",
+            " Wireless Mechanical Gaming Keyboard",
+            " Wireless Mechanical Keyboard",
+            " Wireless Illuminated Keyboard",
+            " Wireless Touch Keyboard",
+            " Wireless Solar Keyboard",
+            " Wireless Gaming Mouse",
+            " Wireless Gaming Keyboard",
+            " Wireless Gaming Headset",
+            " Wireless Mobile Mouse",
+            " Wireless Ergonomic Mouse",
+            " Wireless Vertical Mouse",
+            " Wireless Trackball",
+            " Wireless Mouse",
+            " Wireless Keyboard",
+            " Multi-Device Bluetooth Keyboard",
+            " Bluetooth Multi-Device Keyboard",
+            " Multi-Device Keyboard",
+            " Bluetooth Mobile Mouse",
+            " Bluetooth Mouse",
+            " Bluetooth Keyboard",
+            " Gaming Mouse",
+            " Gaming Keyboard",
+            " Gaming Headset",
+            " Performance Mouse",
+            " Ergonomic Mouse",
+            " Vertical Mouse",
+            " Mobile Mouse",
+            " Wireless",
+            " (USB Receiver)",
+            " USB Receiver"
+        ]
+
+        let separatorChars = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—·"))
         var result = trimmed
         var changed = true
         while changed {
             changed = false
+            let lower = result.lowercased()
             for prefix in prefixes {
-                if result.lowercased().hasPrefix(prefix.lowercased()) {
-                    let candidate = String(result.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if lower.hasPrefix(prefix.lowercased()) {
+                    let candidate = String(result.dropFirst(prefix.count))
+                        .trimmingCharacters(in: separatorChars)
+                    if !candidate.isEmpty {
+                        result = candidate
+                        changed = true
+                        break
+                    }
+                }
+            }
+            if changed { continue }
+            for suffix in suffixes {
+                if lower.hasSuffix(suffix.lowercased()) {
+                    let candidate = String(result.dropLast(suffix.count))
+                        .trimmingCharacters(in: separatorChars)
                     if !candidate.isEmpty {
                         result = candidate
                         changed = true
