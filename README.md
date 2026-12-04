@@ -111,3 +111,7 @@ Bench/
 ## License
 
 Released under the [MIT License](LICENSE).
+
+## Community
+
+This project recognizes and supports the open-source spirit of the [LINUX DO](https://linux.do/) community.
