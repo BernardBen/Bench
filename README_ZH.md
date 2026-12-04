@@ -111,3 +111,7 @@ Bench/
 ## 开源协议
 
 本项目基于 [MIT License](LICENSE) 开源。
+
+## 社区友链
+
+本项目认可并支持 [LINUX DO](https://linux.do/) 社区的开源分享精神，欢迎交流使用体验与反馈建议。
