@@ -4,14 +4,14 @@ import Testing
 @MainActor
 struct MouseSensitivityTests {
     @Test func nearestMatchesEachPresetRange() {
-        #expect(MouseSpeedPreset.nearest(to: 0.05) == .precision)
-        #expect(MouseSpeedPreset.nearest(to: 0.6875) == .standard)
-        #expect(MouseSpeedPreset.nearest(to: 1.45) == .fast)
-        #expect(MouseSpeedPreset.nearest(to: 2.8) == .turbo)
+        #expect(MouseSpeedPreset.nearest(to: 0.8) == .precision)
+        #expect(MouseSpeedPreset.nearest(to: 1.75) == .standard)
+        #expect(MouseSpeedPreset.nearest(to: 2.45) == .fast)
+        #expect(MouseSpeedPreset.nearest(to: 3.5) == .turbo)
     }
 
     @Test func controllerReadsAppliesAndCyclesWithoutTouchingSystem() {
-        var storedSpeed: Double? = 0.6875
+        var storedSpeed: Double? = 1.75
         let controller = MouseSensitivityController(
             getSpeed: { storedSpeed },
             setSpeed: { value in

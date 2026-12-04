@@ -5,6 +5,7 @@ import AppKit
 struct StorageSettingsView: View {
     @ObservedObject var module: StorageModule
     @State private var confirmCleanSheet = false
+    @State private var showSwapReleaseSheet = false
 
     private enum LowFreeOption: Int, CaseIterable, Identifiable {
         case gb10 = 10
@@ -118,7 +119,7 @@ struct StorageSettingsView: View {
                     }
                     .frame(height: 6)
 
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         Label {
                             Text("当前 Swap 占用 \(StorageFormat.bytes(module.snapshot.swapUsedBytes))")
                                 .font(.system(size: 11.5, weight: .medium))
@@ -129,20 +130,16 @@ struct StorageSettingsView: View {
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(swapTint)
                         }
+
+                        swapStatusBadge
+
                         Spacer()
-                        if module.snapshot.isLowDisk(thresholdGB: module.lowFreeThresholdGB) {
-                            Text("可用空间低于预警线")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(BenchTheme.danger)
-                        } else if module.snapshot.isHighSwap(thresholdGB: module.highSwapThresholdGB) {
-                            Text("Swap 占用偏高")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(BenchTheme.danger)
-                        } else {
-                            Text("状态正常")
-                                .font(.system(size: 11))
-                                .foregroundStyle(BenchTheme.tertiary)
+
+                        Button("释放") {
+                            showSwapReleaseSheet = true
                         }
+                        .buttonStyle(GhostButtonStyle(compact: true))
+                        .help("查看高内存占用 Top 5 应用并按需退出释放 Swap")
                     }
                 }
                 .padding(.horizontal, 16)
@@ -340,6 +337,25 @@ struct StorageSettingsView: View {
         } message: {
             Text("将把所选的 \(module.selectedCleanItems.count) 项（约 \(StorageFormat.bytes(module.selectedCleanTotalBytes))）移至废纸篓，确认无误后再清空废纸篓即可彻底释放空间。")
         }
+        .sheet(isPresented: $showSwapReleaseSheet) {
+            SwapReleaseSheet(module: module)
+        }
+    }
+
+    @ViewBuilder
+    private var swapStatusBadge: some View {
+        let isLowDisk = module.snapshot.isLowDisk(thresholdGB: module.lowFreeThresholdGB)
+        let isHighSwap = module.snapshot.isHighSwap(thresholdGB: module.highSwapThresholdGB)
+        let label = isLowDisk ? "可用空间偏低" : (isHighSwap ? "Swap 偏高" : "状态正常")
+        let fg: Color = (isLowDisk || isHighSwap) ? BenchTheme.danger : BenchTheme.success
+        let bg: Color = (isLowDisk || isHighSwap) ? BenchTheme.danger.opacity(0.11) : BenchTheme.success.opacity(0.11)
+
+        Text(label)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(fg)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(bg))
     }
 
     private func cleanSectionLabel(_ text: String) -> some View {
@@ -500,5 +516,143 @@ private struct FlowProjectRootsView: View {
                 .background(BenchTheme.controlTrack, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
+    }
+}
+
+@MainActor
+private struct SwapReleaseSheet: View {
+    @ObservedObject var module: StorageModule
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var entries: [SwapProcessEntry] = []
+    @State private var quittingPIDs: Set<pid_t> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("释放 Swap 空间")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(BenchTheme.text)
+                    Text("当前 Swap 占用 \(StorageFormat.bytes(module.snapshot.swapUsedBytes)) · 已过滤系统进程")
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .foregroundStyle(BenchTheme.secondary)
+                }
+                Spacer()
+                Button("刷新") {
+                    reload()
+                }
+                .buttonStyle(GhostButtonStyle(compact: true))
+            }
+
+            Text("macOS 的 Swap 由系统内核自动回收，无法直接强制清空；按需退出以下内存占用最高的应用后，系统会逐步释放对应的 Swap。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(BenchTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: 0) {
+                if entries.isEmpty {
+                    HStack {
+                        Spacer()
+                        Text("当前没有可退出的高占用应用")
+                            .font(.system(size: 12))
+                            .foregroundStyle(BenchTheme.tertiary)
+                            .padding(.vertical, 26)
+                        Spacer()
+                    }
+                } else {
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
+                        if idx > 0 {
+                            SettingsDivider()
+                        }
+                        HStack(spacing: 10) {
+                            Image(nsImage: appIcon(for: entry))
+                                .resizable()
+                                .frame(width: 24, height: 24)
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(entry.name)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(BenchTheme.text)
+                                    .lineLimit(1)
+                                if entry.processCount > 1 {
+                                    Text("含 \(entry.processCount) 个进程")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(BenchTheme.tertiary)
+                                }
+                            }
+
+                            Spacer(minLength: 8)
+
+                            Text(StorageFormat.bytes(entry.memoryBytes))
+                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(BenchTheme.warning)
+
+                            Button(quittingPIDs.contains(entry.pid) ? "退出中…" : "退出") {
+                                terminateApp(entry)
+                            }
+                            .buttonStyle(GhostButtonStyle(tint: BenchTheme.danger, compact: true))
+                            .disabled(quittingPIDs.contains(entry.pid))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                    }
+                }
+            }
+            .background(BenchTheme.panelLight.opacity(0.001))
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(BenchTheme.controlTrack.opacity(0.45))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(BenchTheme.stroke, lineWidth: 0.8)
+            )
+
+            HStack {
+                Spacer()
+                Button("完成") {
+                    dismiss()
+                }
+                .buttonStyle(PrimaryButtonStyle(tint: BenchTheme.storage, compact: true))
+                .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 448)
+        .onAppear {
+            reload()
+        }
+    }
+
+    private func reload() {
+        module.refreshTelemetry()
+        entries = SwapProcessInspector.topUserApps(limit: 5)
+        let alive = Set(entries.map(\.pid))
+        quittingPIDs = quittingPIDs.intersection(alive)
+    }
+
+    private func terminateApp(_ entry: SwapProcessEntry) {
+        guard let app = NSRunningApplication(processIdentifier: entry.pid) else {
+            reload()
+            return
+        }
+        quittingPIDs.insert(entry.pid)
+        _ = app.terminate()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            reload()
+        }
+    }
+
+    private func appIcon(for entry: SwapProcessEntry) -> NSImage {
+        if let app = NSRunningApplication(processIdentifier: entry.pid), let icon = app.icon {
+            return icon
+        }
+        if let path = entry.bundlePath {
+            return NSWorkspace.shared.icon(forFile: path)
+        }
+        return NSImage(systemSymbolName: "app.fill", accessibilityDescription: nil) ?? NSImage()
     }
 }

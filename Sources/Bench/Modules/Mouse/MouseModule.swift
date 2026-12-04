@@ -181,7 +181,7 @@ final class MouseModule: BaseModule {
         Defaults.mouseIncludeTrackpad = false
         Defaults.mouseBypassModifiers = true
         Defaults.mouseSmoothStep = 1.0
-        Defaults.mouseSmoothDuration = 0.34
+        Defaults.mouseSmoothDuration = 0.20
         Defaults.mouseHorizontalSensitivity = 1.0
         buttonActions = [:]
         gestureActions = [:]

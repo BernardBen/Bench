@@ -100,6 +100,8 @@ final class ClipboardPanelController: NSObject {
     private var panel: ClipPanel?
     private var keyMonitor: Any?
     private var lastExternalApp: NSRunningApplication?
+    private var openedFromBench = false
+    private var suspendedBackgroundWindows: [NSWindow] = []
     private var pasteGeneration = 0
 
     var isVisible: Bool { panel?.isVisible ?? false }
@@ -139,9 +141,12 @@ final class ClipboardPanelController: NSObject {
 
     func show() {
         pasteGeneration += 1
-        rememberExternal(NSWorkspace.shared.frontmostApplication)
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        openedFromBench = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+        rememberExternal(frontmost)
         if let panel, panel.isVisible {
-            panel.makeKeyAndOrderFront(nil)
+            suspendBackgroundWindowsIfNeeded(excluding: panel)
+            activateForPanel(panel)
             panel.makeFirstResponder(nil)
             model.blurTicket += 1
             return
@@ -155,11 +160,16 @@ final class ClipboardPanelController: NSObject {
         self.panel = panel
         // Content size is set at construction; this panel is not resizable.
         position(panel)
-        panel.makeKeyAndOrderFront(nil)
+        suspendBackgroundWindowsIfNeeded(excluding: panel)
+        activateForPanel(panel)
         panel.makeFirstResponder(nil)
         DispatchQueue.main.async { [weak panel] in
-            if panel?.firstResponder is NSTextView {
-                panel?.makeFirstResponder(nil)
+            guard let panel, panel.isVisible else { return }
+            if !panel.isKeyWindow {
+                panel.makeKeyAndOrderFront(nil)
+            }
+            if panel.firstResponder is NSTextView {
+                panel.makeFirstResponder(nil)
             }
         }
         installKeyMonitor()
@@ -168,16 +178,50 @@ final class ClipboardPanelController: NSObject {
     func hide(restoreFocus: Bool = true) {
         pasteGeneration += 1
         guard let panel, panel.isVisible else { return }
-        let target = restoreFocus && panel.isKeyWindow ? pasteDestination() : nil
+        let shouldRestoreExternal = restoreFocus && !openedFromBench && panel.isKeyWindow
+        let target = shouldRestoreExternal ? pasteDestination() : nil
+        let toRestoreBehind = suspendedBackgroundWindows
+        suspendedBackgroundWindows = []
+        openedFromBench = false
         panel.orderOut(nil)
         removeKeyMonitor()
         if let target, !target.isActive { target.activate(options: []) }
+        if !toRestoreBehind.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                for window in toRestoreBehind where !window.isVisible && !window.isMiniaturized {
+                    window.orderBack(nil)
+                }
+            }
+        }
+    }
+
+    private func suspendBackgroundWindowsIfNeeded(excluding panel: NSPanel) {
+        guard !openedFromBench else { return }
+        let background = NSApp.windows.filter { window in
+            window !== panel &&
+            !(window is NSPanel) &&
+            window.level == .normal &&
+            window.isVisible &&
+            !window.isMiniaturized
+        }
+        guard !background.isEmpty else { return }
+        for window in background {
+            window.orderOut(nil)
+            if !suspendedBackgroundWindows.contains(where: { $0 === window }) {
+                suspendedBackgroundWindows.append(window)
+            }
+        }
+    }
+
+    private func activateForPanel(_ panel: NSPanel) {
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
     }
 
     private func makePanel() -> ClipPanel {
         let panel = ClipPanel(
             contentRect: NSRect(x: 0, y: 0, width: 724, height: 552),
-            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
+            styleMask: [.borderless, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
@@ -188,6 +232,8 @@ final class ClipboardPanelController: NSObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = false
+        panel.autorecalculatesKeyViewLoop = false
+        panel.initialFirstResponder = nil
         panel.animationBehavior = .utilityWindow
         panel.contentView = NSHostingView(rootView: panelContent())
         return panel

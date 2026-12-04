@@ -177,7 +177,6 @@ final class AppModel: ObservableObject {
                 switch action {
                 case .summon: self.toggleMainWindow()
                 case .clipboard: self.toggleClipboard()
-                case .mouseSmooth: self.toggleSmoothScrolling()
                 }
             }
             .store(in: &cancellables)

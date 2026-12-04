@@ -205,15 +205,15 @@ struct ShortcutCenterTests {
         let originalActive = fixture.active
         let originalCombos = fixture.center.combos
         let originalSaved = fixture.saved
-        fixture.blocked = [ShortcutAction.mouseSmooth.defaultCombo]
+        fixture.blocked = [ShortcutAction.clipboard.defaultCombo]
         fixture.center.resetAll()
         #expect(fixture.center.combos == originalCombos)
         #expect(fixture.active == originalActive)
         #expect(fixture.saved == originalSaved)
         #expect(fixture.writes.isEmpty)
-        #expect(fixture.released.count == 2)
+        #expect(fixture.released.count == 1)
         #expect(fixture.released.allSatisfy { originalActive[$0] == nil })
-        #expect(fixture.center.registrationErrors[.mouseSmooth] != nil)
+        #expect(fixture.center.registrationErrors[.clipboard] != nil)
         for id in fixture.released { fixture.receiver?(id) }
         #expect(fixture.fired.isEmpty)
         for action in ShortcutAction.allCases {
@@ -234,12 +234,12 @@ struct ShortcutCenterTests {
     @Test func resetAllFailureDoesNotPartiallyReassignSwappedKeys() throws {
         var saved = ShortcutFixture.customBindings
         saved[.summon] = ShortcutAction.clipboard.defaultCombo
-        saved[.clipboard] = ShortcutAction.summon.defaultCombo
+        saved[.clipboard] = ShortcutFixture.custom(115)
         let fixture = ShortcutFixture(saved: saved)
         fixture.start()
         let original = fixture.active
         let oldSummonID = try fixture.id(for: ShortcutAction.clipboard.defaultCombo)
-        fixture.blocked = [ShortcutAction.mouseSmooth.defaultCombo]
+        fixture.blocked = [ShortcutAction.summon.defaultCombo]
         fixture.center.resetAll()
         #expect(fixture.active == original)
         #expect(fixture.center.combos == saved)
@@ -326,7 +326,7 @@ struct ShortcutCenterTests {
         fixture.receiver?(id)
         #expect(fixture.fired == [.clipboard])
         fixture.center.set(ShortcutFixture.custom(121), for: .summon)
-        fixture.center.reset(.mouseSmooth)
+        fixture.center.reset(.summon)
         #expect(fixture.active.count == 1)
         fixture.center.resetAll()
         #expect(fixture.active.values.contains(ShortcutAction.clipboard.defaultCombo))
@@ -338,7 +338,7 @@ struct ShortcutCenterTests {
     func clipboardStopUnregistersAndQueuedCallbacksStayInertAfterRestart(isPreview: Bool) throws {
         let fixture = ShortcutFixture()
         fixture.isPreview = isPreview
-        let otherRegistrationCount = isPreview ? 0 : 2
+        let otherRegistrationCount = isPreview ? 0 : 1
         fixture.start()
         let oldID = try fixture.id(for: ShortcutAction.clipboard.defaultCombo)
         fixture.receiver?(oldID)
@@ -375,12 +375,52 @@ struct ShortcutCenterTests {
             .deletingLastPathComponent()
         let core = root.appendingPathComponent("Sources/Bench/Core")
         let source = try String(contentsOf: core.appendingPathComponent("ShortcutCenter.swift"), encoding: .utf8)
-        for removed in ["DoubleCommand", "doubleCommand", "CGEvent.tapCreate", "addGlobalMonitorForEvents", "inputMonitoring"] {
-            #expect(!source.contains(removed))
+        for forbidden in ["CGEvent.tapCreate", "inputMonitoring", "addGlobalMonitorForEvents(matching: .keyDown", "addGlobalMonitorForEvents(matching: [.keyDown"] {
+            #expect(!source.contains(forbidden))
         }
         #expect(!FileManager.default.fileExists(atPath: core.appendingPathComponent("DoubleCommandShortcut.swift").path))
         let views = try String(contentsOf: root.appendingPathComponent("Sources/Bench/Modules/Clipboard/ClipboardViews.swift"), encoding: .utf8)
         #expect(!views.contains(".inputMonitoring"))
+    }
+
+    @Test func doubleTapModifierDetectorTriggersOnCrispDoubleTapAndRejectsChordsOrHolds() throws {
+        var detector = DoubleTapModifierDetector()
+
+        // 1. Crisp double-tap Command (⌘⌘) triggers on second release
+        #expect(detector.handleFlagsChanged(.command, at: 1.00) == nil)
+        #expect(detector.handleFlagsChanged([], at: 1.08) == nil)
+        #expect(detector.handleFlagsChanged(.command, at: 1.22) == nil)
+        #expect(detector.handleFlagsChanged([], at: 1.30) == .command)
+
+        // 2. Crisp double-tap Option (⌥⌥) triggers on second release
+        #expect(detector.handleFlagsChanged(.option, at: 2.00) == nil)
+        #expect(detector.handleFlagsChanged([], at: 2.06) == nil)
+        #expect(detector.handleFlagsChanged(.option, at: 2.20) == nil)
+        #expect(detector.handleFlagsChanged([], at: 2.27) == .option)
+
+        // 3. Long hold (> maxTapDuration) does not trigger
+        #expect(detector.handleFlagsChanged(.command, at: 3.00) == nil)
+        #expect(detector.handleFlagsChanged([], at: 3.45) == nil)
+        #expect(detector.handleFlagsChanged(.command, at: 3.55) == nil)
+        #expect(detector.handleFlagsChanged([], at: 3.62) == nil)
+
+        // 4. Multi-modifier chord (⌘ + ⇧) poisons the tap
+        #expect(detector.handleFlagsChanged(.command, at: 4.00) == nil)
+        #expect(detector.handleFlagsChanged([.command, .shift], at: 4.05) == nil)
+        #expect(detector.handleFlagsChanged([], at: 4.10) == nil)
+        #expect(detector.handleFlagsChanged(.command, at: 4.20) == nil)
+        #expect(detector.handleFlagsChanged([], at: 4.26) == nil)
+
+        // 5. KeyCombo double-tap display & Codable round-trip
+        let cmdDouble = try #require(KeyCombo.doubleTap(modifierFlag: .command))
+        let optDouble = try #require(KeyCombo.doubleTap(modifierFlag: .option))
+        #expect(cmdDouble.isDoubleTapModifier)
+        #expect(cmdDouble.display == "⌘⌘")
+        #expect(optDouble.display == "⌥⌥")
+        let encoded = try JSONEncoder().encode(cmdDouble)
+        let decoded = try JSONDecoder().decode(KeyCombo.self, from: encoded)
+        #expect(decoded == cmdDouble)
+        #expect(decoded.doubleTapModifierFlag == .command)
     }
 
     @Test func externalCombosProviderBlocksConflictingShortcutWithoutMutatingState() {

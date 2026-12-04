@@ -43,9 +43,9 @@ enum BenchTheme {
     static let onAccent = Color.adaptive(light: 0xFFFFFF, dark: 0x0A1118)
 
     static let clipboard = Color.adaptive(light: 0x2F6698, dark: 0x64A5E0)
-    static let mouse = Color.adaptive(light: 0x238275, dark: 0x4EC2B0)
-    static let windowTiling = Color.adaptive(light: 0x3A6298, dark: 0x72A6E2)
-    static let battery = Color.adaptive(light: 0x1F8A6E, dark: 0x4BC5A2)
+    static let mouse = Color.adaptive(light: 0x2F6698, dark: 0x64A5E0)
+    static let windowTiling = Color.adaptive(light: 0x2F6698, dark: 0x64A5E0)
+    static let battery = Color.adaptive(light: 0x2F6698, dark: 0x64A5E0)
     static let storage = Color.adaptive(light: 0x2F6698, dark: 0x64A5E0)
     static let system = Color.adaptive(light: 0x4A678A, dark: 0x8BA9CC)
 

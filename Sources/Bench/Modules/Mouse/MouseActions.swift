@@ -161,23 +161,23 @@ enum MouseActionRunner {
         case .middleClick:
             postMiddleClick()
         case .back:
-            postKey(kVK_ANSI_LeftBracket, flags: .maskCommand)
+            postKey(kVK_ANSI_LeftBracket, flags: .maskCommand, tap: .cgSessionEventTap)
         case .forward:
-            postKey(kVK_ANSI_RightBracket, flags: .maskCommand)
+            postKey(kVK_ANSI_RightBracket, flags: .maskCommand, tap: .cgSessionEventTap)
         case .copy:
-            postKey(kVK_ANSI_C, flags: .maskCommand)
+            postKey(kVK_ANSI_C, flags: .maskCommand, tap: .cgSessionEventTap)
         case .paste:
-            postKey(kVK_ANSI_V, flags: .maskCommand)
+            postKey(kVK_ANSI_V, flags: .maskCommand, tap: .cgSessionEventTap)
         case .missionControl:
-            postKey(kVK_UpArrow, flags: [.maskControl, .maskSecondaryFn])
+            postKey(kVK_UpArrow, flags: [.maskControl, .maskSecondaryFn], tap: .cghidEventTap)
         case .spaceLeft:
-            postKey(kVK_LeftArrow, flags: [.maskControl, .maskSecondaryFn])
+            postKey(kVK_LeftArrow, flags: [.maskControl, .maskSecondaryFn], tap: .cghidEventTap)
         case .spaceRight:
-            postKey(kVK_RightArrow, flags: [.maskControl, .maskSecondaryFn])
+            postKey(kVK_RightArrow, flags: [.maskControl, .maskSecondaryFn], tap: .cghidEventTap)
         case .appExpose:
-            postKey(kVK_DownArrow, flags: [.maskControl, .maskSecondaryFn])
+            postKey(kVK_DownArrow, flags: [.maskControl, .maskSecondaryFn], tap: .cghidEventTap)
         case .showDesktop:
-            postKey(kVK_F11, flags: [])
+            postKey(kVK_F11, flags: [.maskSecondaryFn], tap: .cghidEventTap)
         case .launchpad:
             NotificationCenter.default.post(name: .benchLaunchpadRequest, object: nil)
         case .toggleClipboard:
@@ -189,14 +189,14 @@ enum MouseActionRunner {
         }
     }
 
-    static func postKey(_ code: Int, flags: CGEventFlags) {
+    static func postKey(_ code: Int, flags: CGEventFlags, tap: CGEventTapLocation = .cgSessionEventTap) {
         let source = CGEventSource(stateID: .combinedSessionState)
         let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: true)
         let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: false)
         down?.flags = flags
         up?.flags = flags
-        down?.post(tap: .cghidEventTap)
-        up?.post(tap: .cghidEventTap)
+        down?.post(tap: tap)
+        up?.post(tap: tap)
     }
 
     static func postMiddleClick() {

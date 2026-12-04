@@ -2,29 +2,19 @@ import SwiftUI
 import AppKit
 
 struct MouseSettingsView: View {
-    private enum GestureButtonOption: Int, CaseIterable, Identifiable {
-        case back = 3
-        case forward = 4
-
-        var id: Int { rawValue }
-        var title: String { self == .back ? "后侧键" : "前侧键" }
-    }
-
     @ObservedObject var module: MouseModule
     @ObservedObject private var permissions = PermissionCenter.shared
 
     @AppStorage("mouse.smooth") private var smooth = true
     @AppStorage("mouse.step") private var step = 1.0
-    @AppStorage("mouse.duration") private var duration = 0.34
+    @AppStorage("mouse.duration") private var duration = 0.20
     @AppStorage("mouse.horizontal") private var horizontal = 1.0
     @AppStorage("mouse.invertVertical") private var invertV = false
     @AppStorage("mouse.invertHorizontal") private var invertH = false
-    @AppStorage("mouse.gestureButton") private var gestureButton = 3
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var advancedExpanded = false
     @State private var advancedHovering = false
-    @State private var confirmReset = false
     @State private var exceptionFeedback: String?
     @State private var speedPreset = MouseSensitivityController.live.currentPreset()
 
@@ -50,7 +40,7 @@ struct MouseSettingsView: View {
         VStack(alignment: .leading, spacing: 18) {
             SettingsSectionHeader(
                 title: "鼠标",
-                subtitle: "外接鼠标灵敏度、平滑滚动、按键映射与侧键手势。",
+                subtitle: "外接鼠标灵敏度、平滑滚动与按键映射。",
                 icon: "computermouse",
                 tint: BenchTheme.mouse
             ) {
@@ -171,12 +161,6 @@ struct MouseSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             speedPreset = MouseSensitivityController.live.currentPreset()
         }
-        .alert("恢复鼠标默认设置？", isPresented: $confirmReset) {
-            Button("取消", role: .cancel) {}
-            Button("恢复默认", role: .destructive) { module.resetDefaults() }
-        } message: {
-            Text("平滑滚动参数、按键动作、手势和排除列表都会回到初始值。")
-        }
     }
 
     private var actionConfigurationStatus: MouseConfigurationStatus {
@@ -211,9 +195,7 @@ struct MouseSettingsView: View {
             .disabled(!smooth)
             .opacity(smooth ? 1 : 0.5)
 
-            gestureSettings
             exceptionSettings
-            maintenanceSettings
         }
     }
 
@@ -233,32 +215,6 @@ struct MouseSettingsView: View {
                 width: 164,
                 isMuted: current == .none
             )
-        }
-    }
-
-    private var gestureSettings: some View {
-        SettingsGroup(title: "侧键手势") {
-            SettingsRow(
-                title: "手势按键",
-                subtitle: "按住侧键滑动，松开执行手势；不滑动则执行按键动作。"
-            ) {
-                BenchSegmentedControl(
-                    options: GestureButtonOption.allCases,
-                    selection: Binding(
-                        get: { GestureButtonOption(rawValue: gestureButton) ?? .back },
-                        set: { gestureButton = $0.rawValue }
-                    ),
-                    title: { $0.title },
-                    accessibilityLabel: "手势按键",
-                    tint: BenchTheme.mouse
-                )
-                .frame(width: 164)
-            }
-
-            ForEach(MouseGestureDirection.allCases) { direction in
-                SettingsDivider()
-                actionRow(direction.title, selection: module.actionBinding(for: direction))
-            }
         }
     }
 
@@ -306,22 +262,6 @@ struct MouseSettingsView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
-        }
-    }
-
-    private var maintenanceSettings: some View {
-        SettingsGroup(title: "状态与重置") {
-            HStack(alignment: .center, spacing: 12) {
-                Text(module.statusText)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(BenchTheme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button("恢复默认设置…", role: .destructive) { confirmReset = true }
-                    .buttonStyle(GhostButtonStyle(tint: BenchTheme.danger, compact: true))
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
         }
     }
 }

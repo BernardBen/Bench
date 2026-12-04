@@ -118,18 +118,24 @@ struct WindowTilingSettingsView: View {
                 SettingsDivider()
 
                 HStack(spacing: 10) {
-                    ShortcutBadgeLink(
+                    SplitActionShortcutPill(
                         label: "组合分屏",
-                        text: hotKeys.pickerCombo.display,
+                        shortcut: hotKeys.pickerCombo.display,
                         tint: BenchTheme.windowTiling,
-                        action: onOpenShortcuts
+                        actionEnabled: module.isEnabled,
+                        actionHelp: "点击直接选择窗口并分屏",
+                        onAction: { module.openSplitPicker() },
+                        onOpenShortcuts: onOpenShortcuts
                     )
 
-                    ShortcutBadgeLink(
+                    SplitActionShortcutPill(
                         label: "还原分屏",
-                        text: hotKeys.restoreCombo.display,
+                        shortcut: hotKeys.restoreCombo.display,
                         tint: BenchTheme.windowTiling,
-                        action: onOpenShortcuts
+                        actionEnabled: module.isEnabled && module.canRestoreSplit,
+                        actionHelp: module.canRestoreSplit ? "点击还原上一组分屏窗口" : "暂无可还原的分屏记录",
+                        onAction: { module.restoreLastSplit() },
+                        onOpenShortcuts: onOpenShortcuts
                     )
 
                     Spacer()
@@ -305,5 +311,79 @@ private struct SplitPresetCardButton: View {
         .onHover { hovering = enabled && $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
         .help("点击选择窗口并应用「\(preset.title)」")
+    }
+}
+
+private struct SplitActionShortcutPill: View {
+    let label: String
+    let shortcut: String
+    let tint: Color
+    let actionEnabled: Bool
+    let actionHelp: String
+    let onAction: () -> Void
+    var onOpenShortcuts: (() -> Void)? = nil
+
+    @State private var hoveringAction = false
+    @State private var hoveringShortcut = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onAction) {
+                Text(label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(
+                        !actionEnabled
+                        ? BenchTheme.tertiary
+                        : (hoveringAction ? tint : BenchTheme.text)
+                    )
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(hoveringAction && actionEnabled ? tint.opacity(0.1) : Color.clear)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!actionEnabled)
+            .onHover { hoveringAction = actionEnabled && $0 }
+            .help(actionHelp)
+
+            Rectangle()
+                .fill(BenchTheme.strokeStrong)
+                .frame(width: 1, height: 14)
+
+            if let onOpenShortcuts {
+                Button(action: onOpenShortcuts) {
+                    Text(shortcut)
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(hoveringShortcut ? tint : BenchTheme.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(hoveringShortcut ? tint.opacity(0.1) : Color.clear)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringShortcut = $0 }
+                .help("前往「快捷键」自定义")
+            } else {
+                Text(shortcut)
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(BenchTheme.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(BenchTheme.controlTrack)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(
+                    (hoveringAction || hoveringShortcut) ? tint.opacity(0.42) : BenchTheme.strokeStrong,
+                    lineWidth: 0.85
+                )
+        )
+        .animation(.easeOut(duration: 0.12), value: hoveringAction)
+        .animation(.easeOut(duration: 0.12), value: hoveringShortcut)
     }
 }

@@ -148,8 +148,9 @@ struct MouseEventTapTests {
         #expect(fresh.send(input))
         fresh.tick()
         try #require(fresh.events.count == 1)
-        #expect(fresh.events[0].getIntegerValueField(.scrollWheelEventScrollPhase) == 1)
+        #expect(fresh.events[0].getIntegerValueField(.scrollWheelEventScrollPhase) == 0)
         #expect(fresh.events[0].getDoubleValueField(.scrollWheelEventPointDeltaAxis1) < 0)
+        #expect(fresh.events[0].getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1) == fresh.events[0].getDoubleValueField(.scrollWheelEventPointDeltaAxis1))
         #expect(fixture.events.count == count)
     }
 
@@ -209,7 +210,7 @@ struct MouseEventTapTests {
         fixture.tick()
         #expect(fixture.events.count == count + 1)
         #expect(fixture.events.last?.location == fresh.location)
-        #expect(fixture.events.last?.getIntegerValueField(.scrollWheelEventScrollPhase) == 1)
+        #expect(fixture.events.last?.getIntegerValueField(.scrollWheelEventScrollPhase) == 0)
         #expect(fixture.events.last!.getDoubleValueField(.scrollWheelEventPointDeltaAxis1) < 0)
     }
 
@@ -475,5 +476,23 @@ struct MouseEventTapTests {
         #expect(!unknown.send(unknown.mouse(.otherMouseUp, button: 99)))
         #expect(unknown.actions.isEmpty)
         #expect(unknown.events.isEmpty)
+    }
+
+    @Test
+    func testScrollAcceleratorBoostsRapidFlicksAndResetsOnPauseOrReverse() {
+        var accel = ScrollAccelerator()
+        #expect(accel.multiplier(dx: 0, dy: -12, at: 1.00) == 1.0)
+        // Slow reading (> 0.18s) stays strictly at 1.0x
+        #expect(accel.multiplier(dx: 0, dy: -12, at: 1.30) == 1.0)
+        // Rapid consecutive flicks ramp smoothly above 1.0x up to <= 4.5x
+        var last = 1.0
+        for i in 1...10 {
+            last = accel.multiplier(dx: 0, dy: -12, at: 1.30 + Double(i) * 0.04)
+        }
+        #expect(last > 2.0 && last <= 4.5)
+        // Direction reversal resets immediately to 1.0x
+        #expect(accel.multiplier(dx: 0, dy: 12, at: 1.74) == 1.0)
+        // Pause resets to 1.0x
+        #expect(accel.multiplier(dx: 0, dy: 12, at: 2.20) == 1.0)
     }
 }

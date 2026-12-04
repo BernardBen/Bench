@@ -27,13 +27,13 @@ enum MouseSpeedPreset: String, CaseIterable, Identifiable {
         }
     }
 
-    /// macOS IOKit `HIDMouseAcceleration` scale value.
+    /// macOS IOKit `HIDMouseAcceleration` scale value (tuned for modern Retina / HiDPI displays).
     var speed: Double {
         switch self {
-        case .precision: return 0.125
-        case .standard: return 0.6875
-        case .fast: return 1.5
-        case .turbo: return 2.5
+        case .precision: return 1.0
+        case .standard: return 1.75
+        case .fast: return 2.5
+        case .turbo: return 3.25
         }
     }
 

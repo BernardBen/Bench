@@ -13,48 +13,57 @@ struct ClipboardPanelView: View {
     var onDelete: (UUID) -> Void
     var onClose: () -> Void
 
+    @Environment(\.colorScheme) private var scheme
     @FocusState private var searchFocused: Bool
     @State private var hovered: UUID?
+    @State private var hoveringClose = false
+    @State private var hoveringClear = false
+    @State private var optionPressed = false
+    @State private var optionMonitor: Any?
+
+    private var cardSurface: Color {
+        scheme == .dark ? Color(hex: 0x171E28) : BenchTheme.panelLight
+    }
 
     var body: some View {
         let snapshot = model.snapshot
         let selectedItem = snapshot.selectedItem(for: model.selection)
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "doc.on.clipboard")
-                    .foregroundStyle(BenchTheme.clipboard)
-                Text("剪贴板历史")
-            }
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.78))
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 32)
-            .contentShape(Rectangle())
-            .benchWindowDraggable()
-            .help("拖动标题移动面板")
-            header
+            topBar
             filterBar
-            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
-            HStack(spacing: 0) {
+            HStack(spacing: 10) {
                 list(snapshot)
-                    .frame(width: 418)
-                Rectangle().fill(Color.white.opacity(0.07)).frame(width: 1)
+                    .frame(width: 400)
+                    .background(cardBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(BenchTheme.stroke, lineWidth: 0.8)
+                    )
+                    .shadow(color: scheme == .dark ? .clear : Color.black.opacity(0.035), radius: 3, y: 1)
+
                 preview(selectedItem)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(cardBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(BenchTheme.stroke, lineWidth: 0.8)
+                    )
+                    .shadow(color: scheme == .dark ? .clear : Color.black.opacity(0.035), radius: 3, y: 1)
             }
+            .padding(.horizontal, 12)
             footer(selectedItem: selectedItem)
         }
         .frame(width: 724, height: 552)
         .background(panelBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.13), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(scheme == .dark ? Color.white.opacity(0.12) : BenchTheme.strokeStrong, lineWidth: 1)
         )
         // NSPanel supplies the window shadow. A second shadow here would
         // rasterize the entire panel, including the changing list/preview.
-        .preferredColorScheme(.dark)
         .onAppear {
             searchFocused = false
             model.resetSelection()
@@ -72,58 +81,95 @@ struct ClipboardPanelView: View {
         }
     }
 
-    private var panelBackground: some View {
-        // Preserve the dark HUD palette without sampling whatever lies behind
-        // the window on each redraw of the list or preview.
-        LinearGradient(colors: [Color(hex: 0x161B24), Color(hex: 0x0B0E14)],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    private var cardBackground: some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(cardSurface)
     }
 
-    private var header: some View {
+    private var topBar: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.45))
-                TextField("搜索剪贴板（⌘F）", text: $model.query)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(searchFocused ? BenchTheme.clipboard : BenchTheme.tertiary)
+                TextField("搜索剪贴板…", text: $model.query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(BenchTheme.text)
                     .focused($searchFocused)
                 if !model.query.isEmpty {
                     Button {
                         model.query = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.white.opacity(0.35))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(BenchTheme.tertiary)
                     }
                     .buttonStyle(.plain)
+                } else if !searchFocused {
+                    Text("⌘F")
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(BenchTheme.tertiary.opacity(0.85))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(scheme == .dark ? Color.white.opacity(0.06) : BenchTheme.controlTrack)
+                        )
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
+            .padding(.horizontal, 10)
+            .frame(width: 288, height: 29)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(0.06))
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(
+                        searchFocused || !model.query.isEmpty
+                        ? cardSurface
+                        : (scheme == .dark ? Color.white.opacity(0.045) : Color.white.opacity(0.62))
+                    )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        searchFocused
+                        ? BenchTheme.clipboard.opacity(0.5)
+                        : BenchTheme.stroke.opacity(scheme == .dark ? 0.8 : 0.75),
+                        lineWidth: 0.8
+                    )
             )
+
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .benchWindowDraggable()
+                .help("拖动此处移动面板")
 
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.55))
-                    .frame(width: 26, height: 26)
-                    .background(Circle().fill(Color.white.opacity(0.06)))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(hoveringClose ? BenchTheme.text : BenchTheme.tertiary)
+                    .frame(width: 24, height: 24)
+                    .background(
+                        Circle().fill(hoveringClose ? BenchTheme.controlTrack : Color.clear)
+                    )
             }
             .buttonStyle(.plain)
-            .help("关闭")
+            .onHover { hoveringClose = $0 }
+            .help("关闭 (Esc)")
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 14)
+        .padding(.top, 11)
+        .padding(.bottom, 8)
+        .frame(height: 48)
+    }
+
+    @ViewBuilder
+    private var panelBackground: some View {
+        if scheme == .dark {
+            Color(hex: 0x0E131A)
+        } else {
+            Color(hex: 0xEEF2F7)
+        }
     }
 
     private var filterBar: some View {
@@ -134,21 +180,65 @@ struct ClipboardPanelView: View {
                 } label: {
                     Text(kind.rawValue)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(model.filter == kind ? Color(hex: 0x0A1118) : Color.white.opacity(0.6))
+                        .foregroundStyle(model.filter == kind ? BenchTheme.onAccent : BenchTheme.secondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(
-                            Capsule().fill(model.filter == kind ? BenchTheme.clipboard : Color.white.opacity(0.055))
+                            Capsule().fill(
+                                model.filter == kind
+                                ? BenchTheme.clipboard
+                                : (scheme == .dark ? Color.white.opacity(0.065) : Color.white.opacity(0.72))
+                            )
                         )
                 }
                 .buttonStyle(.plain)
             }
-            Spacer()
+            Spacer(minLength: 8)
             Text("\(store.items.count) 条")
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(Color.white.opacity(0.35))
+                .foregroundStyle(BenchTheme.tertiary)
+                .fixedSize()
+            if !store.items.isEmpty {
+                Button {
+                    store.clearAll(keepingPinned: !optionPressed)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10))
+                        Text(optionPressed ? "全部清空" : "清空")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(
+                        optionPressed || hoveringClear
+                        ? BenchTheme.danger
+                        : BenchTheme.secondary
+                    )
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(
+                                optionPressed || hoveringClear
+                                ? BenchTheme.danger.opacity(0.12)
+                                : (scheme == .dark ? Color.white.opacity(0.065) : Color.white.opacity(0.75))
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(
+                                optionPressed || hoveringClear
+                                ? BenchTheme.danger.opacity(0.28)
+                                : BenchTheme.stroke,
+                                lineWidth: 0.75
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringClear = $0 }
+                .help(optionPressed ? "清空全部历史（含已收藏）" : "清空未收藏历史（按住 ⌥ 全部清空）")
+            }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
         .padding(.bottom, 10)
     }
 
@@ -176,10 +266,10 @@ struct ClipboardPanelView: View {
                 VStack(spacing: 8) {
                     Image(systemName: model.query.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
                         .font(.system(size: 24, weight: .light))
-                        .foregroundStyle(Color.white.opacity(0.22))
+                        .foregroundStyle(BenchTheme.tertiary.opacity(0.6))
                     Text(model.query.isEmpty ? "复制点什么试试" : "没有匹配的记录")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color.white.opacity(0.35))
+                        .foregroundStyle(BenchTheme.tertiary)
                 }
             }
         }
@@ -202,23 +292,23 @@ struct ClipboardPanelView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(ClipboardPanelText.title(for: item))
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(BenchTheme.text)
                     .lineLimit(1)
                 HStack(spacing: 5) {
                     Text(item.kind.title)
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(item.kind.tint.opacity(0.9))
                     if let source = item.sourceName, Defaults.clipboardShowSourceApp {
-                        Text("·").foregroundStyle(.white.opacity(0.2))
+                        Text("·").foregroundStyle(BenchTheme.tertiary.opacity(0.55))
                         Text(source)
                             .font(.system(size: 9.5))
-                            .foregroundStyle(.white.opacity(0.38))
+                            .foregroundStyle(BenchTheme.secondary)
                             .lineLimit(1)
                     }
-                    Text("·").foregroundStyle(.white.opacity(0.2))
+                    Text("·").foregroundStyle(BenchTheme.tertiary.opacity(0.55))
                     Text(Fmt.ago(item.createdAt))
                         .font(.system(size: 9.5))
-                        .foregroundStyle(.white.opacity(0.38))
+                        .foregroundStyle(BenchTheme.secondary)
                 }
             }
             Spacer(minLength: 4)
@@ -236,7 +326,7 @@ struct ClipboardPanelView: View {
         .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(selected ? BenchTheme.clipboard.opacity(0.16) : (hovered == item.id ? Color.white.opacity(0.04) : .clear))
+                .fill(selected ? BenchTheme.clipboard.opacity(scheme == .dark ? 0.16 : 0.11) : (hovered == item.id ? BenchTheme.rowHover : .clear))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -293,7 +383,7 @@ struct ClipboardPanelView: View {
                     } label: {
                         Image(systemName: item.pinned ? "pin.fill" : "pin")
                             .font(.system(size: 10.5))
-                            .foregroundStyle(item.pinned ? BenchTheme.accent : .white.opacity(0.45))
+                            .foregroundStyle(item.pinned ? BenchTheme.accent : BenchTheme.tertiary)
                     }
                     .buttonStyle(.plain)
                     .help(item.pinned ? "取消收藏" : "收藏")
@@ -318,7 +408,7 @@ struct ClipboardPanelView: View {
                     Spacer()
                     Text(Fmt.ago(item.createdAt))
                         .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.3))
+                        .foregroundStyle(BenchTheme.tertiary)
                 }
                 .padding(16)
                 .buttonStyle(.plain)
@@ -341,11 +431,11 @@ struct ClipboardPanelView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.8)
+                                .strokeBorder(BenchTheme.stroke, lineWidth: 0.8)
                         )
                     Text(item.imageSize ?? "")
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.35))
+                        .foregroundStyle(BenchTheme.tertiary)
                 }
             } else {
                 EmptyHint(icon: "photo", title: "图片文件缺失")
@@ -361,11 +451,11 @@ struct ClipboardPanelView: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text((path as NSString).lastPathComponent)
                                     .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.85))
+                                    .foregroundStyle(BenchTheme.text)
                                     .lineLimit(1)
                                 Text((path as NSString).deletingLastPathComponent)
                                     .font(.system(size: 9.5))
-                                    .foregroundStyle(.white.opacity(0.35))
+                                    .foregroundStyle(BenchTheme.secondary)
                                     .lineLimit(1)
                             }
                             Spacer()
@@ -380,47 +470,56 @@ struct ClipboardPanelView: View {
     }
 
     private func footer(selectedItem: ClipItem?) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 11) {
             HStack(spacing: 4) {
-                KeyCap(text: "1–5").environment(\.colorScheme, .dark)
-                Text("快贴").font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.35))
+                KeyCap(text: "↑↓")
+                Text("选择").font(.system(size: 9.5)).foregroundStyle(BenchTheme.tertiary)
             }
             HStack(spacing: 4) {
-                KeyCap(text: "↑↓").environment(\.colorScheme, .dark)
-                Text("选择").font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.35))
-            }
-            HStack(spacing: 4) {
-                KeyCap(text: "↩").environment(\.colorScheme, .dark)
-                Text("粘贴").font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.35))
+                KeyCap(text: "↩")
+                Text("粘贴").font(.system(size: 9.5)).foregroundStyle(BenchTheme.tertiary)
             }
             if let plainTitle = selectedItem?.plainTextActionTitle {
                 HStack(spacing: 4) {
-                    KeyCap(text: "⇧↩").environment(\.colorScheme, .dark)
-                    Text(plainTitle).font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.35))
+                    KeyCap(text: "⇧↩")
+                    Text(plainTitle).font(.system(size: 9.5)).foregroundStyle(BenchTheme.tertiary)
                 }
             }
             HStack(spacing: 4) {
-                KeyCap(text: "⌫").environment(\.colorScheme, .dark)
-                Text("删除").font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.35))
+                KeyCap(text: "⌫")
+                Text("删除").font(.system(size: 9.5)).foregroundStyle(BenchTheme.tertiary)
             }
             HStack(spacing: 4) {
-                KeyCap(text: "⌘P").environment(\.colorScheme, .dark)
-                Text("收藏").font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.35))
+                KeyCap(text: "⌘P")
+                Text("收藏").font(.system(size: 9.5)).foregroundStyle(BenchTheme.tertiary)
             }
             Spacer()
             if AXIsProcessTrusted() {
                 Label("可直接粘贴", systemImage: "checkmark.seal")
                     .font(.system(size: 9.5))
-                    .foregroundStyle(.white.opacity(0.35))
+                    .foregroundStyle(BenchTheme.tertiary)
             } else {
                 Label("授权辅助功能后可自动粘贴", systemImage: "exclamationmark.triangle")
                     .font(.system(size: 9.5))
-                    .foregroundStyle(BenchTheme.accent.opacity(0.8))
+                    .foregroundStyle(BenchTheme.accent.opacity(0.85))
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .background(Color.white.opacity(0.025))
+        .padding(.vertical, 10)
+        .onAppear {
+            optionPressed = NSEvent.modifierFlags.contains(.option)
+            optionMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+                optionPressed = event.modifierFlags.contains(.option)
+                return event
+            }
+        }
+        .onDisappear {
+            if let optionMonitor {
+                NSEvent.removeMonitor(optionMonitor)
+                self.optionMonitor = nil
+            }
+            optionPressed = false
+        }
     }
 }
 
@@ -447,6 +546,7 @@ private struct ClipboardPanelThumbnail: View {
 
 private struct ClipboardPanelTextPreview: View {
     let text: String
+    @Environment(\.colorScheme) private var scheme
     @State private var expanded = false
 
     var body: some View {
@@ -455,7 +555,7 @@ private struct ClipboardPanelTextPreview: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(expanded ? text : preview.text)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(BenchTheme.text.opacity(0.88))
                     .textSelection(.enabled)
                 if preview.isTruncated && !expanded {
                     Button("查看全文") { expanded = true }
@@ -467,7 +567,7 @@ private struct ClipboardPanelTextPreview: View {
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(0.035))
+                    .fill(scheme == .dark ? Color.white.opacity(0.035) : BenchTheme.controlTrack.opacity(0.55))
             )
         }
     }

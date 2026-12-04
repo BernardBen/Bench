@@ -7,7 +7,7 @@ struct ActiveFeaturePolicyTests {
         #expect(ActiveFeaturePolicy.moduleIDs == [.clipboard, .mouse, .windowTiling, .battery, .storage])
         #expect(ModuleID.allCases == ActiveFeaturePolicy.moduleIDs)
         #expect(SettingsSection.allCases == [.launchpad, .clipboard, .mouse, .windowTiling, .battery, .storage, .general, .permissions, .shortcuts])
-        #expect(ShortcutAction.allCases == [.summon, .clipboard, .mouseSmooth])
+        #expect(ShortcutAction.allCases == [.summon, .clipboard])
     }
 
     @Test func unimplementedPermissionsAreNeverRequested() {

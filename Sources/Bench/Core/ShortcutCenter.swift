@@ -8,7 +8,6 @@ import Carbon.HIToolbox
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case summon
     case clipboard
-    case mouseSmooth
 
     var id: String { rawValue }
 
@@ -16,7 +15,6 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         switch self {
         case .summon: return "打开工作台"
         case .clipboard: return "剪贴板历史"
-        case .mouseSmooth: return "切换平滑滚动"
         }
     }
 
@@ -24,7 +22,6 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         switch self {
         case .summon: return "显示或隐藏主窗口"
         case .clipboard: return "在指针附近打开剪贴板面板"
-        case .mouseSmooth: return "临时开启或关闭滚轮平滑"
         }
     }
 
@@ -32,24 +29,55 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         switch self {
         case .summon: return "macwindow"
         case .clipboard: return "doc.on.clipboard"
-        case .mouseSmooth: return "computermouse"
         }
     }
 
     var defaultCombo: KeyCombo {
         switch self {
         case .summon: return KeyCombo(keyCode: UInt32(kVK_ANSI_B), carbonModifiers: UInt32(cmdKey | optionKey))
-        case .clipboard: return KeyCombo(keyCode: UInt32(kVK_ANSI_V), carbonModifiers: UInt32(cmdKey | shiftKey))
-        case .mouseSmooth: return KeyCombo(keyCode: UInt32(kVK_ANSI_S), carbonModifiers: UInt32(controlKey | optionKey))
+        case .clipboard: return KeyCombo.doubleTap(UInt32(cmdKey))
         }
     }
 }
 
 struct KeyCombo: Codable, Equatable, Hashable {
+    static let doubleTapKeyCode: UInt32 = UInt32.max
+
     var keyCode: UInt32
     var carbonModifiers: UInt32
 
+    var isDoubleTapModifier: Bool { keyCode == Self.doubleTapKeyCode }
+
+    static func doubleTap(_ modifier: UInt32) -> KeyCombo {
+        KeyCombo(keyCode: doubleTapKeyCode, carbonModifiers: modifier)
+    }
+
+    static func doubleTap(modifierFlag: NSEvent.ModifierFlags) -> KeyCombo? {
+        guard let carbon = Self.singleCarbonModifier(from: modifierFlag) else { return nil }
+        return doubleTap(carbon)
+    }
+
+    var doubleTapModifierFlag: NSEvent.ModifierFlags? {
+        guard isDoubleTapModifier else { return nil }
+        switch carbonModifiers {
+        case UInt32(cmdKey): return .command
+        case UInt32(optionKey): return .option
+        case UInt32(controlKey): return .control
+        case UInt32(shiftKey): return .shift
+        default: return nil
+        }
+    }
+
     var display: String {
+        if isDoubleTapModifier {
+            switch carbonModifiers {
+            case UInt32(cmdKey): return "⌘⌘"
+            case UInt32(optionKey): return "⌥⌥"
+            case UInt32(controlKey): return "⌃⌃"
+            case UInt32(shiftKey): return "⇧⇧"
+            default: return "⌘⌘"
+            }
+        }
         var s = ""
         if carbonModifiers & UInt32(controlKey) != 0 { s += "⌃" }
         if carbonModifiers & UInt32(optionKey) != 0 { s += "⌥" }
@@ -67,6 +95,106 @@ struct KeyCombo: Codable, Equatable, Hashable {
         if flags.contains(.shift) { carbon |= UInt32(shiftKey) }
         if flags.contains(.command) { carbon |= UInt32(cmdKey) }
         return KeyCombo(keyCode: UInt32(event.keyCode), carbonModifiers: carbon)
+    }
+
+    static func singleCarbonModifier(from flags: NSEvent.ModifierFlags) -> UInt32? {
+        let masked = flags.intersection([.command, .option, .control, .shift])
+        switch masked {
+        case .command: return UInt32(cmdKey)
+        case .option: return UInt32(optionKey)
+        case .control: return UInt32(controlKey)
+        case .shift: return UInt32(shiftKey)
+        default: return nil
+        }
+    }
+}
+
+/// Pure state machine for detecting crisp double-taps of a single modifier key
+/// (e.g., ⌘⌘ or ⌥⌥) from `.flagsChanged` events alone — requiring zero Input
+/// Monitoring and zero Accessibility permissions on macOS.
+struct DoubleTapModifierDetector {
+    static let relevantModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+    var maxTapDuration: TimeInterval = 0.28
+    var maxInterTapGap: TimeInterval = 0.34
+
+    private var activeModifier: NSEvent.ModifierFlags?
+    private var activePressTime: TimeInterval?
+    private var lastReleasedModifier: NSEvent.ModifierFlags?
+    private var lastReleaseTime: TimeInterval?
+    private var poisoned = false
+
+    mutating func reset() {
+        activeModifier = nil
+        activePressTime = nil
+        lastReleasedModifier = nil
+        lastReleaseTime = nil
+        poisoned = false
+    }
+
+    /// Cancels any in-progress modifier tap (e.g. when a regular key is pressed).
+    mutating func cancelInFlightTap() {
+        activeModifier = nil
+        activePressTime = nil
+        lastReleasedModifier = nil
+        lastReleaseTime = nil
+        poisoned = true
+    }
+
+    mutating func handleFlagsChanged(_ flags: NSEvent.ModifierFlags, at timestamp: TimeInterval) -> NSEvent.ModifierFlags? {
+        let current = flags.intersection(Self.relevantModifiers)
+        if current.isEmpty {
+            defer {
+                activeModifier = nil
+                activePressTime = nil
+                poisoned = false
+            }
+            guard !poisoned,
+                  let mod = activeModifier,
+                  let pressTime = activePressTime else {
+                return nil
+            }
+            let duration = timestamp - pressTime
+            guard duration >= 0, duration <= maxTapDuration else {
+                lastReleasedModifier = nil
+                lastReleaseTime = nil
+                return nil
+            }
+            if let prevMod = lastReleasedModifier,
+               let prevRelease = lastReleaseTime,
+               prevMod == mod,
+               pressTime - prevRelease >= 0,
+               pressTime - prevRelease <= maxInterTapGap {
+                lastReleasedModifier = nil
+                lastReleaseTime = nil
+                return mod
+            }
+            lastReleasedModifier = mod
+            lastReleaseTime = timestamp
+            return nil
+        }
+
+        // Only a single clean modifier counts; multi-modifier chords poison this sequence.
+        guard let single = Self.singleModifier(from: current) else {
+            cancelInFlightTap()
+            return nil
+        }
+
+        if activeModifier == nil && !poisoned {
+            activeModifier = single
+            activePressTime = timestamp
+        } else if activeModifier != single {
+            cancelInFlightTap()
+        }
+        return nil
+    }
+
+    private static func singleModifier(from masked: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags? {
+        switch masked {
+        case .command, .option, .control, .shift:
+            return masked
+        default:
+            return nil
+        }
     }
 }
 
@@ -180,10 +308,19 @@ private enum ShortcutRegistrationFailure: LocalizedError {
 @MainActor
 private final class CarbonShortcutRegistrar {
     private var references: [UInt32: EventHotKeyRef] = [:]
+    private var doubleTapBindings: [UInt32: NSEvent.ModifierFlags] = [:]
+    private var doubleTapDetector = DoubleTapModifierDetector()
+    private var globalFlagsMonitor: Any?
+    private var localFlagsMonitor: Any?
     private var handler: EventHandlerRef?
     private var callback: (@MainActor (UInt32) -> Void)?
 
     func register(_ combo: KeyCombo, id: UInt32) throws {
+        if let modifierFlag = combo.doubleTapModifierFlag {
+            doubleTapBindings[id] = modifierFlag
+            installDoubleTapMonitorsIfNeeded()
+            return
+        }
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
             combo.keyCode, combo.carbonModifiers,
@@ -199,6 +336,50 @@ private final class CarbonShortcutRegistrar {
 
     func unregister(_ id: UInt32) {
         if let ref = references.removeValue(forKey: id) { UnregisterEventHotKey(ref) }
+        if doubleTapBindings.removeValue(forKey: id) != nil, doubleTapBindings.isEmpty {
+            removeDoubleTapMonitors()
+        }
+    }
+
+    private func installDoubleTapMonitorsIfNeeded() {
+        if globalFlagsMonitor == nil {
+            globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+                let flags = event.modifierFlags
+                let timestamp = event.timestamp
+                Task { @MainActor [weak self] in
+                    self?.handleModifierFlags(flags, at: timestamp)
+                }
+            }
+        }
+        if localFlagsMonitor == nil {
+            localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
+                if event.type == .keyDown {
+                    self?.doubleTapDetector.cancelInFlightTap()
+                    return event
+                }
+                self?.handleModifierFlags(event.modifierFlags, at: event.timestamp)
+                return event
+            }
+        }
+    }
+
+    private func removeDoubleTapMonitors() {
+        if let globalFlagsMonitor {
+            NSEvent.removeMonitor(globalFlagsMonitor)
+            self.globalFlagsMonitor = nil
+        }
+        if let localFlagsMonitor {
+            NSEvent.removeMonitor(localFlagsMonitor)
+            self.localFlagsMonitor = nil
+        }
+        doubleTapDetector.reset()
+    }
+
+    private func handleModifierFlags(_ flags: NSEvent.ModifierFlags, at timestamp: TimeInterval) {
+        guard let matched = doubleTapDetector.handleFlagsChanged(flags, at: timestamp) else { return }
+        if let (id, _) = doubleTapBindings.first(where: { $0.value == matched }) {
+            callback?(id)
+        }
     }
 
     func installHandler(_ callback: @escaping @MainActor (UInt32) -> Void) throws {
@@ -224,6 +405,8 @@ private final class CarbonShortcutRegistrar {
     }
 
     deinit {
+        if let globalFlagsMonitor { NSEvent.removeMonitor(globalFlagsMonitor) }
+        if let localFlagsMonitor { NSEvent.removeMonitor(localFlagsMonitor) }
         if let handler { RemoveEventHandler(handler) }
         for ref in references.values { UnregisterEventHotKey(ref) }
     }
@@ -373,6 +556,7 @@ struct ShortcutRecorder: View {
     @State private var recording = false
     @State private var hovering = false
     @State private var monitor: Any?
+    @State private var recorderDoubleTap = DoubleTapModifierDetector()
 
     init(center: ShortcutCenter, action: ShortcutAction) {
         self.center = center
@@ -384,7 +568,7 @@ struct ShortcutRecorder: View {
             Button {
                 toggleRecording()
             } label: {
-                Text(recording ? "按下快捷键…" : center.combo(for: action).display)
+                Text(recording ? "按键或双击修饰键…" : center.combo(for: action).display)
                     .font(.system(size: 11.5, weight: .medium, design: .rounded))
                     .foregroundStyle(recording ? BenchTheme.accent : BenchTheme.text)
                     .lineLimit(1)
@@ -437,7 +621,17 @@ struct ShortcutRecorder: View {
 
     private func startRecording() {
         recording = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
+        recorderDoubleTap.reset()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
+            if event.type == .flagsChanged {
+                if let matched = recorderDoubleTap.handleFlagsChanged(event.modifierFlags, at: event.timestamp),
+                   let combo = KeyCombo.doubleTap(modifierFlag: matched) {
+                    center.set(combo, for: action)
+                    stopRecording()
+                }
+                return event
+            }
+            recorderDoubleTap.cancelInFlightTap()
             if event.keyCode == UInt16(kVK_Escape) {
                 stopRecording()
                 return nil
@@ -460,6 +654,7 @@ struct ShortcutRecorder: View {
 
     private func stopRecording() {
         recording = false
+        recorderDoubleTap.reset()
         if let monitor {
             NSEvent.removeMonitor(monitor)
             self.monitor = nil

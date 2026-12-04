@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import AppKit
 
 // MARK: - Disk & Swap Telemetry
 
@@ -162,5 +163,112 @@ enum StorageFormat {
         }
         let kb = max(1, Double(count) / 1024.0)
         return String(format: "%.0f KB", kb)
+    }
+}
+
+// MARK: - Top Memory / Swap Processes
+
+struct SwapProcessEntry: Identifiable, Equatable, Sendable {
+    let pid: pid_t
+    let name: String
+    let bundleIdentifier: String?
+    let bundlePath: String?
+    let memoryBytes: UInt64
+    let processCount: Int
+
+    var id: pid_t { pid }
+}
+
+enum SwapProcessInspector {
+    /// Collects the top `limit` user-facing running apps sorted by total physical+compressed
+    /// memory footprint (`ri_phys_footprint`, aggregating helper processes belonging to the same `.app` bundle).
+    /// Requires zero special permissions.
+    @MainActor
+    static func topUserApps(limit: Int = 5) -> [SwapProcessEntry] {
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let regularApps = NSWorkspace.shared.runningApplications.filter { app in
+            app.activationPolicy == .regular &&
+            app.processIdentifier != myPID &&
+            !app.isTerminated &&
+            app.bundleIdentifier != "com.apple.finder"
+        }
+        guard !regularApps.isEmpty else { return [] }
+
+        // Map canonical .app bundle prefix -> main NSRunningApplication
+        var appByBundlePath: [String: NSRunningApplication] = [:]
+        for app in regularApps {
+            if let path = app.bundleURL?.standardizedFileURL.path {
+                appByBundlePath[path] = app
+            }
+        }
+        let sortedBundlePrefixes = appByBundlePath.keys.sorted { $0.count > $1.count }
+
+        // Gather all PIDs and sum ri_phys_footprint into owning .app (or direct pid)
+        var bytesByPID: [pid_t: UInt64] = [:]
+        var countByPID: [pid_t: Int] = [:]
+        let regularPIDSet = Set(regularApps.map(\.processIdentifier))
+
+        let estimated = proc_listallpids(nil, 0)
+        let capacity = max(Int(estimated) + 64, 512)
+        var pids = [pid_t](repeating: 0, count: capacity)
+        let filled = pids.withUnsafeMutableBufferPointer { buf -> Int32 in
+            proc_listallpids(buf.baseAddress, Int32(buf.count * MemoryLayout<pid_t>.stride))
+        }
+        let pidCount = max(0, Int(filled))
+
+        var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        for i in 0..<pidCount {
+            let pid = pids[i]
+            guard pid > 0, pid != myPID else { continue }
+            guard let footprint = physicalFootprint(for: pid), footprint > 0 else { continue }
+
+            if regularPIDSet.contains(pid) {
+                bytesByPID[pid, default: 0] += footprint
+                countByPID[pid, default: 0] += 1
+                continue
+            }
+
+            let pathLen = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
+            guard pathLen > 0 else { continue }
+            let procPath = String(cString: pathBuffer)
+            for prefix in sortedBundlePrefixes {
+                if procPath.hasPrefix(prefix + "/") {
+                    if let owner = appByBundlePath[prefix] {
+                        bytesByPID[owner.processIdentifier, default: 0] += footprint
+                        countByPID[owner.processIdentifier, default: 0] += 1
+                    }
+                    break
+                }
+            }
+        }
+
+        var entries: [SwapProcessEntry] = []
+        for app in regularApps {
+            let pid = app.processIdentifier
+            let total = bytesByPID[pid] ?? physicalFootprint(for: pid) ?? 0
+            guard total > 0 else { continue }
+            entries.append(SwapProcessEntry(
+                pid: pid,
+                name: app.localizedName ?? app.bundleIdentifier ?? "App (\(pid))",
+                bundleIdentifier: app.bundleIdentifier,
+                bundlePath: app.bundleURL?.path,
+                memoryBytes: total,
+                processCount: max(1, countByPID[pid] ?? 1)
+            ))
+        }
+
+        entries.sort { $0.memoryBytes > $1.memoryBytes }
+        return Array(entries.prefix(limit))
+    }
+
+    private static func physicalFootprint(for pid: pid_t) -> UInt64? {
+        var info = rusage_info_v4()
+        let result = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rebound in
+                proc_pid_rusage(pid, RUSAGE_INFO_V4, rebound)
+            }
+        }
+        guard result == 0 else { return nil }
+        return info.ri_phys_footprint
     }
 }

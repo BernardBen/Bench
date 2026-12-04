@@ -180,7 +180,7 @@ enum Defaults {
     }
 
     static var mouseSmoothDuration: Double {
-        get { store.object(forKey: "mouse.duration") == nil ? 0.34 : store.double(forKey: "mouse.duration") }
+        get { store.object(forKey: "mouse.duration") == nil ? 0.20 : store.double(forKey: "mouse.duration") }
         set { store.set(newValue, forKey: "mouse.duration") }
     }
 
