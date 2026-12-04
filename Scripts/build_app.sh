@@ -15,7 +15,7 @@ else
   IDENTITY="-"
   IDENTITY_SOURCE="adhoc"
 fi
-VERSION="1.0.2"
+VERSION="1.0.3"
 BUILD_NUMBER="$(date -u +%Y%m%d%H%M%S)"
 case "$CONFIG" in debug|release) ;; *) echo "Expected debug or release" >&2; exit 2;; esac
 case "$MODE" in

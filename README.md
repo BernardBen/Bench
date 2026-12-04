@@ -11,7 +11,7 @@
 [![macOS](https://img.shields.io/badge/macOS-13.0%2B-0071E3?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Arch](https://img.shields.io/badge/Arch-Apple%20Silicon%20%26%20Intel-356D9F)](#installation--build)
 [![Swift](https://img.shields.io/badge/Swift-6.0%20%7C%20SwiftUI%20%2B%20AppKit-F05138?logo=swift&logoColor=white)](https://swift.org/)
-[![Release](https://img.shields.io/badge/Release-v1.0.0-1F8A6E)](https://github.com/BernardBen/Bench/releases/tag/v1.0.0)
+[![Release](https://img.shields.io/badge/Release-v1.0.3-1F8A6E)](https://github.com/BernardBen/Bench/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-4A678A)](LICENSE)
 
 Built purely with SwiftUI + AppKit · Zero third-party dependencies · ~0% idle CPU · Zero Input Monitoring permissions.
@@ -67,7 +67,7 @@ Built purely with SwiftUI + AppKit · Zero third-party dependencies · ~0% idle 
 
 ### Download Release (Recommended)
 
-Download `Bench-1.0.0-universal.dmg` from [GitHub Releases](https://github.com/BernardBen/Bench/releases/tag/v1.0.0), open it, and drag **Bench.app** into **Applications**.
+Download `Bench-1.0.3-universal.dmg` from [GitHub Releases](https://github.com/BernardBen/Bench/releases/latest), open it, and drag **Bench.app** into **Applications**.
 
 ### Build from Source
 

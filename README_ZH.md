@@ -11,7 +11,7 @@
 [![macOS](https://img.shields.io/badge/macOS-13.0%2B-0071E3?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Arch](https://img.shields.io/badge/Arch-Apple%20Silicon%20%26%20Intel-356D9F)](#安装与构建)
 [![Swift](https://img.shields.io/badge/Swift-6.0%20%7C%20SwiftUI%20%2B%20AppKit-F05138?logo=swift&logoColor=white)](https://swift.org/)
-[![Release](https://img.shields.io/badge/Release-v1.0.0-1F8A6E)](https://github.com/BernardBen/Bench/releases/tag/v1.0.0)
+[![Release](https://img.shields.io/badge/Release-v1.0.3-1F8A6E)](https://github.com/BernardBen/Bench/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-4A678A)](LICENSE)
 
 纯原生 SwiftUI + AppKit 打造 · 零第三方依赖 · 空载近 0% CPU · 零“输入监控”权限
@@ -67,7 +67,7 @@
 
 ### 直接下载安装包（推荐）
 
-前往 [GitHub Releases](https://github.com/BernardBen/Bench/releases/tag/v1.0.0) 下载 `Bench-1.0.0-universal.dmg`，打开后将 **Bench.app** 拖入「应用程序」文件夹即可。
+前往 [GitHub Releases](https://github.com/BernardBen/Bench/releases/latest) 下载 `Bench-1.0.3-universal.dmg`，打开后将 **Bench.app** 拖入「应用程序」文件夹即可。
 
 ### 从源码构建
 
