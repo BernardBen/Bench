@@ -160,7 +160,10 @@ struct BluetoothBatteryReading: Equatable, Codable {
             return pieces.joined(separator: " · ")
         }
         if let main {
-            return isCharging ? "\(main)% ⚡" : "\(main)%"
+            return "\(main)%"
+        }
+        if isCharging {
+            return "充电中"
         }
         return ""
     }

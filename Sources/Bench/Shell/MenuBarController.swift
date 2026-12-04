@@ -382,18 +382,29 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             let levelColor: NSColor
             if device.isLowBattery(threshold: lowThreshold) {
                 levelColor = NSColor.systemRed
-            } else if device.reading.isCharging {
-                levelColor = NSColor.systemGreen
             } else {
+                // Keep normal and charging states calm & native in the menu bar (avoid neon systemGreen).
                 levelColor = NSColor.secondaryLabelColor
             }
             result.append(NSAttributedString(
                 string: "  \(label)",
                 attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium),
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize - 0.5, weight: .regular),
                     .foregroundColor: levelColor
                 ]
             ))
+            if device.reading.isCharging,
+               let bolt = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "充电中")?
+                .withSymbolConfiguration(
+                    NSImage.SymbolConfiguration(pointSize: 9.5, weight: .medium)
+                        .applying(NSImage.SymbolConfiguration(paletteColors: [levelColor]))
+                ) {
+                let attachment = NSTextAttachment()
+                attachment.image = bolt
+                attachment.bounds = NSRect(x: 0, y: -0.8, width: bolt.size.width, height: bolt.size.height)
+                result.append(NSAttributedString(string: " "))
+                result.append(NSAttributedString(attachment: attachment))
+            }
         }
         return result
     }

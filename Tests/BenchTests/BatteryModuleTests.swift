@@ -231,4 +231,38 @@ struct BatteryModuleTests {
             #expect(BatteryPercentageParser.read(property) == nil)
         }
     }
+
+    @Test func logitechHIDPPCodecDecodesBatteryEnvelopesAndDeviceTypes() {
+        // 0x1000 discharging at 50%
+        let d1 = LogitechHIDPPCodec.decodeBattery(payload: [50, 20, 0], featureID: 0x1000)
+        #expect(d1 == LogitechHIDPPBatteryReading(percent: 50, isCharging: false, isFull: false))
+
+        // 0x1000 charging with level=0 (MX Anywhere 2S behavior while plugged in)
+        let d2 = LogitechHIDPPCodec.decodeBattery(payload: [0, 0, 1], featureID: 0x1000)
+        #expect(d2 == LogitechHIDPPBatteryReading(percent: nil, isCharging: true, isFull: false))
+
+        // 0x1000 unavailable (level=0, status=0) rejected
+        #expect(LogitechHIDPPCodec.decodeBattery(payload: [0, 0, 0], featureID: 0x1000) == nil)
+
+        // 0x1004 Unified Battery 85% charging
+        let d3 = LogitechHIDPPCodec.decodeBattery(payload: [85, 0, 1], featureID: 0x1004)
+        #expect(d3 == LogitechHIDPPBatteryReading(percent: 85, isCharging: true, isFull: false))
+
+        // Error status >= 5 rejected
+        #expect(LogitechHIDPPCodec.decodeBattery(payload: [50, 0, 5], featureID: 0x1004) == nil)
+
+        // Envelope & error frame parsing
+        let env = LogitechHIDPPCodec.parseEnvelope(reportID: 0x10, bytes: [0x10, 1, 6, 0x0D, 50, 20, 0])
+        #expect(env?.slot == 1 && env?.feature == 6 && env?.payload == [50, 20, 0])
+
+        let errEnv = LogitechHIDPPCodec.parseEnvelope(reportID: 0x10, bytes: [0x10, 2, 0x8F, 0x00, 0x0D, 0x09, 0x00])
+        #expect(errEnv != nil && LogitechHIDPPCodec.isErrorFrame(errEnv!, slot: 2, subID: 0x0D))
+
+        // Device type mapping & concise display name
+        #expect(LogitechHIDPPCodec.deviceKind(forHIDPPType: 3, fallbackName: "MX Anywhere 2S") == .mouse)
+        #expect(LogitechHIDPPCodec.deviceKind(forHIDPPType: 0, fallbackName: "MX Keys") == .keyboard)
+        #expect(LogitechHIDPPCodec.deviceKind(forHIDPPType: 4, fallbackName: "T651") == .trackpad)
+        #expect(LogitechHIDPPCodec.shortDisplayName("Wireless Mobile Mouse MX Anywhere 2S") == "MX Anywhere 2S")
+        #expect(LogitechHIDPPCodec.shortDisplayName("Logitech Wireless Keyboard MX Keys") == "MX Keys")
+    }
 }

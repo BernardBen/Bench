@@ -17,11 +17,28 @@ final class LiveBluetoothBatteryProvider: BluetoothBatteryProbing {
             let spEntries = SystemProfilerBluetoothParser.parse(spData)
             let iokitEntries = Self.readIOKitBluetoothHIDEntries()
 
-            return BluetoothBatteryMerger.merge(
+            var merged = BluetoothBatteryMerger.merge(
                 connectedBT: spEntries,
                 pmset: pmsetEntries,
                 iokit: iokitEntries
             )
+
+            // Append Logitech 2.4GHz Unifying/Bolt devices read via Vendor HID++ 2.0 (0xFF00).
+            let existingNames = Set(merged.map { BluetoothBatteryMerger.normalizeName($0.name) })
+            let logitechDevices = LogitechHIDPPBatteryReader.shared.fetchDevices()
+            for dev in logitechDevices {
+                let norm = BluetoothBatteryMerger.normalizeName(dev.name)
+                if !existingNames.contains(norm) {
+                    merged.append(dev)
+                }
+            }
+            merged.sort {
+                if $0.kind.sortOrder != $1.kind.sortOrder {
+                    return $0.kind.sortOrder < $1.kind.sortOrder
+                }
+                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+            return merged
         }.value
     }
 
