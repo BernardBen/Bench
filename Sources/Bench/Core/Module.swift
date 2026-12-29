@@ -5,6 +5,7 @@ import AppKit
 
 enum ModuleID: String, Codable, CaseIterable, Hashable, Identifiable {
     case clipboard
+    case capture
     case mouse
     case windowTiling
     case battery
@@ -15,6 +16,7 @@ enum ModuleID: String, Codable, CaseIterable, Hashable, Identifiable {
     var title: String {
         switch self {
         case .clipboard: return "剪贴板"
+        case .capture: return "截图"
         case .mouse: return "鼠标"
         case .windowTiling: return "窗口分屏"
         case .battery: return "电量监控"
@@ -25,6 +27,7 @@ enum ModuleID: String, Codable, CaseIterable, Hashable, Identifiable {
     var subtitle: String {
         switch self {
         case .clipboard: return "历史、搜索与直达粘贴"
+        case .capture: return "区域截图、标注与终端路径粘贴"
         case .mouse: return "平滑滚动、按键与手势"
         case .windowTiling: return "组合分屏、动态重排与整组还原"
         case .battery: return "蓝牙耳机、键盘与鼠标电量"
@@ -35,6 +38,7 @@ enum ModuleID: String, Codable, CaseIterable, Hashable, Identifiable {
     var icon: String {
         switch self {
         case .clipboard: return "doc.on.clipboard"
+        case .capture: return "viewfinder"
         case .mouse: return "computermouse"
         case .windowTiling: return "rectangle.split.2x1"
         case .battery: return "battery.75"

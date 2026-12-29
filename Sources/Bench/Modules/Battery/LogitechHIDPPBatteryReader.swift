@@ -88,109 +88,30 @@ enum LogitechHIDPPCodec {
         }
     }
 
-    /// Strips verbose Logitech firmware marketing prefixes & suffixes across
-    /// Unifying, Bolt, LIGHTSPEED, and Bluetooth devices
-    /// (e.g. "G304 LIGHTSPEED Wireless Gaming Mouse" -> "G304",
-    ///  "Wireless Mobile Mouse MX Anywhere 2S" -> "MX Anywhere 2S").
+    /// Strips verbose Logitech firmware marketing prefixes (e.g. "Wireless Mobile Mouse MX Anywhere 2S" -> "MX Anywhere 2S").
     static func shortDisplayName(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return trimmed }
-
         let prefixes = [
-            "Logitech ",
-            "Logi ",
-            "LIGHTSPEED Wireless Gaming Mouse ",
-            "LIGHTSPEED Wireless Gaming Keyboard ",
-            "LIGHTSPEED Wireless Gaming Headset ",
-            "LIGHTSPEED Wireless Mouse ",
-            "LIGHTSPEED Wireless Keyboard ",
-            "LIGHTSPEED ",
-            "Wireless Illuminated Performance Keyboard ",
-            "Wireless Mechanical Gaming Keyboard ",
-            "Wireless Mechanical Keyboard ",
             "Wireless Mobile Mouse ",
             "Wireless Touch Keyboard ",
             "Wireless Solar Keyboard ",
             "Wireless Illuminated Keyboard ",
             "Wireless Gaming Mouse ",
             "Wireless Gaming Keyboard ",
-            "Wireless Gaming Headset ",
-            "Wireless Ergonomic Mouse ",
-            "Wireless Vertical Mouse ",
             "Wireless Trackball ",
             "Wireless Mouse ",
             "Wireless Keyboard ",
-            "Bluetooth Mobile Mouse ",
             "Bluetooth Mouse ",
             "Bluetooth Keyboard ",
-            "Gaming Mouse ",
-            "Gaming Keyboard ",
-            "Gaming Headset "
+            "Logitech "
         ]
-
-        let suffixes = [
-            " LIGHTSPEED Wireless Gaming Mouse",
-            " LIGHTSPEED Wireless Gaming Keyboard",
-            " LIGHTSPEED Wireless Gaming Headset",
-            " LIGHTSPEED Wireless Mouse",
-            " LIGHTSPEED Wireless Keyboard",
-            " LIGHTSPEED Wireless",
-            " LIGHTSPEED",
-            " Wireless Illuminated Performance Keyboard",
-            " Wireless Mechanical Gaming Keyboard",
-            " Wireless Mechanical Keyboard",
-            " Wireless Illuminated Keyboard",
-            " Wireless Touch Keyboard",
-            " Wireless Solar Keyboard",
-            " Wireless Gaming Mouse",
-            " Wireless Gaming Keyboard",
-            " Wireless Gaming Headset",
-            " Wireless Mobile Mouse",
-            " Wireless Ergonomic Mouse",
-            " Wireless Vertical Mouse",
-            " Wireless Trackball",
-            " Wireless Mouse",
-            " Wireless Keyboard",
-            " Multi-Device Bluetooth Keyboard",
-            " Bluetooth Multi-Device Keyboard",
-            " Multi-Device Keyboard",
-            " Bluetooth Mobile Mouse",
-            " Bluetooth Mouse",
-            " Bluetooth Keyboard",
-            " Gaming Mouse",
-            " Gaming Keyboard",
-            " Gaming Headset",
-            " Performance Mouse",
-            " Ergonomic Mouse",
-            " Vertical Mouse",
-            " Mobile Mouse",
-            " Wireless",
-            " (USB Receiver)",
-            " USB Receiver"
-        ]
-
-        let separatorChars = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—·"))
         var result = trimmed
         var changed = true
         while changed {
             changed = false
-            let lower = result.lowercased()
             for prefix in prefixes {
-                if lower.hasPrefix(prefix.lowercased()) {
-                    let candidate = String(result.dropFirst(prefix.count))
-                        .trimmingCharacters(in: separatorChars)
-                    if !candidate.isEmpty {
-                        result = candidate
-                        changed = true
-                        break
-                    }
-                }
-            }
-            if changed { continue }
-            for suffix in suffixes {
-                if lower.hasSuffix(suffix.lowercased()) {
-                    let candidate = String(result.dropLast(suffix.count))
-                        .trimmingCharacters(in: separatorChars)
+                if result.lowercased().hasPrefix(prefix.lowercased()) {
+                    let candidate = String(result.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
                     if !candidate.isEmpty {
                         result = candidate
                         changed = true
@@ -203,6 +124,61 @@ enum LogitechHIDPPCodec {
     }
 }
 
+/// Receiver-scoped grace cache so a wireless Logitech mouse/keyboard that briefly enters
+/// sleep mode (causing a single HID++ query timeout) does not flicker out of the menu while
+/// its USB receiver remains physically attached.
+struct LogitechHIDPPDeviceCache {
+    struct Entry {
+        let device: BluetoothBatteryDevice
+        let lastSeenAt: Date
+    }
+
+    private(set) var entriesByReceiver: [String: [String: Entry]] = [:]
+    let graceInterval: TimeInterval
+
+    init(graceInterval: TimeInterval = 1200) {
+        self.graceInterval = graceInterval
+    }
+
+    mutating func reconcile(
+        activeReceiverKeys: Set<String>,
+        liveByReceiver: [String: [BluetoothBatteryDevice]],
+        now: Date
+    ) -> [BluetoothBatteryDevice] {
+        // Immediately drop entries for unplugged receivers.
+        entriesByReceiver = entriesByReceiver.filter { activeReceiverKeys.contains($0.key) }
+
+        var resolved: [BluetoothBatteryDevice] = []
+        for receiverKey in activeReceiverKeys.sorted() {
+            var receiverMap = entriesByReceiver[receiverKey] ?? [:]
+            let liveDevices = liveByReceiver[receiverKey] ?? []
+            var liveIDs = Set<String>()
+
+            for device in liveDevices {
+                receiverMap[device.id] = Entry(device: device, lastSeenAt: now)
+                liveIDs.insert(device.id)
+                resolved.append(device)
+            }
+
+            // Retain recently seen sleeping devices on the same attached receiver within graceInterval.
+            for (deviceID, entry) in receiverMap where !liveIDs.contains(deviceID) {
+                if now.timeIntervalSince(entry.lastSeenAt) <= graceInterval {
+                    resolved.append(entry.device)
+                } else {
+                    receiverMap.removeValue(forKey: deviceID)
+                }
+            }
+
+            if receiverMap.isEmpty {
+                entriesByReceiver.removeValue(forKey: receiverKey)
+            } else {
+                entriesByReceiver[receiverKey] = receiverMap
+            }
+        }
+        return resolved
+    }
+}
+
 // MARK: - Live Reader (Direct IOService 0xFF00 Vendor Interface — Zero Input Monitoring)
 
 final class LogitechHIDPPBatteryReader: @unchecked Sendable {
@@ -210,6 +186,7 @@ final class LogitechHIDPPBatteryReader: @unchecked Sendable {
 
     private let lock = NSLock()
     private var lastKnownPercentByID: [String: Int] = [:]
+    private var deviceCache = LogitechHIDPPDeviceCache()
 
     private final class ReplyCollector {
         var frames: [LogitechHIDPPEnvelope] = []
@@ -223,7 +200,7 @@ final class LogitechHIDPPBatteryReader: @unchecked Sendable {
         }
         defer { IOObjectRelease(iterator) }
 
-        var results: [BluetoothBatteryDevice] = []
+        var liveByReceiver: [String: [BluetoothBatteryDevice]] = [:]
         var seenReceiverKeys = Set<String>()
 
         while case let service = IOIteratorNext(iterator), service != 0 {
@@ -242,11 +219,16 @@ final class LogitechHIDPPBatteryReader: @unchecked Sendable {
             let receiverKey = String(format: "%04x:%04x:%x", vid, pid, locationID)
             guard seenReceiverKeys.insert(receiverKey).inserted else { continue }
 
-            let receiverDevices = probeReceiver(device, receiverKey: receiverKey)
-            results.append(contentsOf: receiverDevices)
+            liveByReceiver[receiverKey] = probeReceiver(device, receiverKey: receiverKey)
         }
 
-        return results
+        return lock.withLock {
+            deviceCache.reconcile(
+                activeReceiverKeys: seenReceiverKeys,
+                liveByReceiver: liveByReceiver,
+                now: Date()
+            )
+        }
     }
 
     private func probeReceiver(_ device: IOHIDDevice, receiverKey: String) -> [BluetoothBatteryDevice] {
@@ -282,7 +264,7 @@ final class LogitechHIDPPBatteryReader: @unchecked Sendable {
             IOHIDDeviceUnscheduleFromRunLoop(device, runLoop, mode.rawValue)
         }
 
-        func exchange(slot: UInt8, feature: UInt8, function: UInt8, params: [UInt8] = [], timeout: TimeInterval = 0.16) -> [UInt8]? {
+        func exchange(slot: UInt8, feature: UInt8, function: UInt8, params: [UInt8] = [], timeout: TimeInterval = 0.24) -> [UInt8]? {
             collector.frames.removeAll(keepingCapacity: true)
             let sub = LogitechHIDPPCodec.subID(function: function)
             let packet = LogitechHIDPPCodec.shortQuery(slot: slot, feature: feature, function: function, params: params)
@@ -324,15 +306,18 @@ final class LogitechHIDPPBatteryReader: @unchecked Sendable {
         var devices: [BluetoothBatteryDevice] = []
         for slot: UInt8 in 1...6 {
             // Query battery feature first (0x1004 Unified Battery, then 0x1000 Battery Status).
+            // Retry once if the wireless device briefly missed the first packet due to sleep/report collision.
             var batteryReading: LogitechHIDPPBatteryReading?
-            if let idx1004 = featureIndex(slot: slot, featureID: 0x1004),
-               let payload = exchange(slot: slot, feature: idx1004, function: 1),
-               let decoded = LogitechHIDPPCodec.decodeBattery(payload: payload, featureID: 0x1004) {
-                batteryReading = decoded
-            } else if let idx1000 = featureIndex(slot: slot, featureID: 0x1000),
-                      let payload = exchange(slot: slot, feature: idx1000, function: 0),
-                      let decoded = LogitechHIDPPCodec.decodeBattery(payload: payload, featureID: 0x1000) {
-                batteryReading = decoded
+            for _ in 0..<2 where batteryReading == nil {
+                if let idx1004 = featureIndex(slot: slot, featureID: 0x1004),
+                   let payload = exchange(slot: slot, feature: idx1004, function: 1),
+                   let decoded = LogitechHIDPPCodec.decodeBattery(payload: payload, featureID: 0x1004) {
+                    batteryReading = decoded
+                } else if let idx1000 = featureIndex(slot: slot, featureID: 0x1000),
+                          let payload = exchange(slot: slot, feature: idx1000, function: 0),
+                          let decoded = LogitechHIDPPCodec.decodeBattery(payload: payload, featureID: 0x1000) {
+                    batteryReading = decoded
+                }
             }
 
             guard let batteryReading else { continue }

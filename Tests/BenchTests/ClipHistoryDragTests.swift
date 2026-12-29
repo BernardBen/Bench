@@ -27,7 +27,11 @@ struct ClipHistoryDragTests {
         #expect(try await load(.utf8PlainText, from: provider) == Data(text.utf8))
         let plain = ClipItem(kind: .text, text: text, hash: "fixture")
         let plainProvider = ClipHistoryDrag.provider(for: plain, store: fixture.store)
-        #expect(plainProvider.registeredTypeIdentifiers == [UTType.utf8PlainText.identifier])
+        #expect(plainProvider.registeredTypeIdentifiers == [UTType.utf8PlainText.identifier, UTType.fileURL.identifier])
+        let plainFileData = try await load(.fileURL, from: plainProvider)
+        let plainFileURL = try #require(URL(dataRepresentation: plainFileData, relativeTo: nil))
+        #expect(plainFileURL.pathExtension == "txt")
+        #expect((try? String(contentsOf: plainFileURL, encoding: .utf8)) == text)
     }
 
     @Test func imageDragRetainsManagedBytesAfterHistoryDeletion() async throws {
@@ -40,7 +44,10 @@ struct ClipHistoryDragTests {
         let provider = ClipHistoryDrag.provider(for: item, store: fixture.store)
         fixture.store.clearAll()
         #expect(try await load(.png, from: provider) == expected)
-        #expect(!provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier))
+        let stagedFileData = try await load(.fileURL, from: provider)
+        let stagedFileURL = try #require(URL(dataRepresentation: stagedFileData, relativeTo: nil))
+        #expect(stagedFileURL.pathExtension == "png")
+        #expect(try Data(contentsOf: stagedFileURL) == expected)
     }
 
     @Test func fileDragUsesURLsAndPreservesGroupOrder() async throws {

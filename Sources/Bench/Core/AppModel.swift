@@ -16,6 +16,7 @@ final class AppModel: ObservableObject {
     let shortcuts = ShortcutCenter.shared
 
     let clipboard: ClipboardModule
+    let capture: CaptureModule
     let mouse: MouseModule
     let windowTiling: WindowTilingModule
     let battery: BatteryModule
@@ -34,6 +35,7 @@ final class AppModel: ObservableObject {
     var allModules: [any BenchModule] {
         let available: [ModuleID: any BenchModule] = [
             .clipboard: clipboard,
+            .capture: capture,
             .mouse: mouse,
             .windowTiling: windowTiling,
             .battery: battery,
@@ -44,6 +46,7 @@ final class AppModel: ObservableObject {
 
     init() {
         clipboard = ClipboardModule()
+        capture = CaptureModule()
         mouse = MouseModule()
         windowTiling = WindowTilingModule()
         battery = BatteryModule()
@@ -58,6 +61,9 @@ final class AppModel: ObservableObject {
         observe()
         windowTiling.onOpenPermissions = { [weak self] in self?.open(.permissions) }
         windowTiling.onOpenShortcuts = { [weak self] in self?.selectSettingsSection(.shortcuts) }
+        capture.onDidWriteCanonicalImageToPasteboard = { [weak clipboard] in
+            clipboard?.monitor.poll()
+        }
 
         showOnboarding = !Defaults.hasCompletedOnboarding
     }
@@ -102,6 +108,7 @@ final class AppModel: ObservableObject {
     }
 
     func shutdown() {
+        PermissionSettingsGuideController.shared.stop()
         clipboard.hidePanel()
         launchpad.shutdown()
         clipboard.store.saveNow()
@@ -129,6 +136,10 @@ final class AppModel: ObservableObject {
 
     func toggleClipboard() {
         clipboard.togglePanel()
+    }
+
+    func startRegionCapture() {
+        capture.startRegionCapture()
     }
 
     func toggleSmoothScrolling() {
@@ -177,6 +188,7 @@ final class AppModel: ObservableObject {
                 switch action {
                 case .summon: self.toggleMainWindow()
                 case .clipboard: self.toggleClipboard()
+                case .captureRegion: self.startRegionCapture()
                 }
             }
             .store(in: &cancellables)

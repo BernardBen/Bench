@@ -4,21 +4,21 @@ import Testing
 
 struct ActiveFeaturePolicyTests {
     @Test func onlyExposedModulesStartInToolbox() {
-        #expect(ActiveFeaturePolicy.moduleIDs == [.clipboard, .mouse, .windowTiling, .battery, .storage])
+        #expect(ActiveFeaturePolicy.moduleIDs == [.clipboard, .capture, .mouse, .windowTiling, .battery, .storage])
         #expect(ModuleID.allCases == ActiveFeaturePolicy.moduleIDs)
-        #expect(SettingsSection.allCases == [.launchpad, .clipboard, .mouse, .windowTiling, .battery, .storage, .general, .permissions, .shortcuts])
-        #expect(ShortcutAction.allCases == [.summon, .clipboard])
+        #expect(SettingsSection.allCases == [.launchpad, .clipboard, .capture, .mouse, .windowTiling, .battery, .storage, .general, .permissions, .shortcuts])
+        #expect(ShortcutAction.allCases == [.summon, .clipboard, .captureRegion])
     }
 
     @Test func unimplementedPermissionsAreNeverRequested() {
-        #expect(PermissionKind.allCases == [.accessibility, .notifications])
-        #expect(PermissionKind.supported == [.accessibility, .notifications])
-        #expect(PermissionKind.corePermissions == [.accessibility])
+        #expect(PermissionKind.allCases == [.accessibility, .screenRecording, .notifications])
+        #expect(PermissionKind.supported == [.accessibility, .screenRecording, .notifications])
+        #expect(PermissionKind.corePermissions == [.accessibility, .screenRecording])
         #expect(PermissionKind.optionalPermissions == [.notifications])
         #expect(PermissionKind(rawValue: "inputMonitoring") == nil)
-        #expect(PermissionKind(rawValue: "screenRecording") == nil)
         #expect(PermissionKind.notifications.isOptionalReminder)
         #expect(!PermissionKind.accessibility.isOptionalReminder)
+        #expect(!PermissionKind.screenRecording.isOptionalReminder)
         #expect(!PermissionKind.notifications.isRequiredNow)
         #expect(PermissionKind.allCases.allSatisfy { !$0.isRequiredNow })
     }

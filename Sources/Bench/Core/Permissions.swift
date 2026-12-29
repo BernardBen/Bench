@@ -7,6 +7,7 @@ import UserNotifications
 
 enum PermissionKind: String, CaseIterable, Identifiable {
     case accessibility
+    case screenRecording
     case notifications
 
     var id: String { rawValue }
@@ -14,6 +15,7 @@ enum PermissionKind: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .accessibility: return "辅助功能"
+        case .screenRecording: return "屏幕录制"
         case .notifications: return "通知"
         }
     }
@@ -21,7 +23,9 @@ enum PermissionKind: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .accessibility:
-            return "用于自动粘贴、窗口分屏与鼠标增强，前往系统设置勾选 Bench 即可生效。"
+            return "用于自动粘贴、窗口分屏、控件吸附与鼠标增强，前往系统设置勾选 Bench 即可生效。"
+        case .screenRecording:
+            return "仅用于区域截图、滚动长截图与录屏，关闭截图模块时不采集屏幕画面。"
         case .notifications:
             return "蓝牙设备电量偏低时发送提醒，不开启仍可在菜单栏查看电量。"
         }
@@ -30,6 +34,7 @@ enum PermissionKind: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .accessibility: return "hand.raised"
+        case .screenRecording: return "rectangle.dashed.badge.record"
         case .notifications: return "bell.badge"
         }
     }
@@ -38,6 +43,8 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         switch self {
         case .accessibility:
             return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+        case .screenRecording:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
         case .notifications:
             return URL(string: "x-apple.systempreferences:com.apple.preference.notifications")!
         }
@@ -46,10 +53,18 @@ enum PermissionKind: String, CaseIterable, Identifiable {
     var isRequiredNow: Bool { false } // No permission is mandatory for opening the toolbox.
 
     static var supported: [PermissionKind] { ActiveFeaturePolicy.permissionKinds }
-    static var corePermissions: [PermissionKind] { [.accessibility] }
+    static var corePermissions: [PermissionKind] { [.accessibility, .screenRecording] }
     static var optionalPermissions: [PermissionKind] { [.notifications] }
     var isOptionalReminder: Bool { self == .notifications }
     var canRequest: Bool { ActiveFeaturePolicy.permitsPermissionRequest(self) }
+    var supportsSettingsDragGuide: Bool { self == .accessibility || self == .screenRecording }
+    var tccServiceName: String? {
+        switch self {
+        case .accessibility: return "Accessibility"
+        case .screenRecording: return "ScreenCapture"
+        case .notifications: return nil
+        }
+    }
 }
 
 enum PermissionState: String {
@@ -98,12 +113,14 @@ struct PermissionSnapshot: Equatable {
 /// verification never calls any of them. The completion boundary is the main actor.
 struct PermissionSystem {
     var accessibilityTrusted: () -> Bool
+    var screenRecordingGranted: () -> Bool = { false }
     var notificationStatus: (@escaping @MainActor (UNAuthorizationStatus) -> Void) -> Void
     var requestNotifications: (@escaping @MainActor () -> Void) -> Void
     var openSettings: (PermissionKind) -> Void
 
     @MainActor static let live = Self(
         accessibilityTrusted: { AXIsProcessTrusted() },
+        screenRecordingGranted: { CGPreflightScreenCaptureAccess() },
         notificationStatus: { completion in
             UNUserNotificationCenter.current().getNotificationSettings { settings in
                 let status = settings.authorizationStatus
@@ -117,8 +134,19 @@ struct PermissionSystem {
             }
         },
         openSettings: { kind in
-            if !NSWorkspace.shared.open(kind.settingsURL) {
-                NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Settings.app"))
+            let isGranted: Bool
+            switch kind {
+            case .accessibility: isGranted = AXIsProcessTrusted()
+            case .screenRecording: isGranted = CGPreflightScreenCaptureAccess()
+            case .notifications: isGranted = false
+            }
+            PermissionTCCResetter.resetStaleEntryIfNeeded(for: kind, isCurrentlyGranted: isGranted) {
+                if !NSWorkspace.shared.open(kind.settingsURL) {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Settings.app"))
+                }
+                if kind.supportsSettingsDragGuide && !isGranted {
+                    PermissionSettingsGuideController.shared.begin(for: kind)
+                }
             }
         }
     )
@@ -228,6 +256,7 @@ final class PermissionCenter: ObservableObject {
         // Sample synchronous probes at commit, not before waiting for UN.
         let checked: [PermissionKind: PermissionState] = [
             .accessibility: system.accessibilityTrusted() ? .granted : .denied,
+            .screenRecording: system.screenRecordingGranted() ? .granted : .denied,
             .notifications: notifications
         ]
         let retry = retryOnCompletion
@@ -239,6 +268,10 @@ final class PermissionCenter: ObservableObject {
         cancelTimeout = nil
         snapshot = PermissionSnapshot(states: checked, lastCheckedAt: now(), isChecking: false,
                                       retryUnavailableServices: retry)
+        if let activeKind = PermissionSettingsGuideController.shared.activeKind,
+           checked[activeKind] == .granted {
+            PermissionSettingsGuideController.shared.stop()
+        }
     }
 
     /// Explicit single-kind CTA. Navigating and requesting never grant a state:
@@ -246,9 +279,9 @@ final class PermissionCenter: ObservableObject {
     func request(_ kind: PermissionKind) {
         guard kind.canRequest else { return }
         switch kind {
-        case .accessibility:
-            // AX has no "never asked" status. Direct navigation also handles a
-            // previous denial; the UI explains how to add the running app via +.
+        case .accessibility, .screenRecording:
+            // AX / Screen Recording have no "never asked" status. Direct navigation + drag guide
+            // also handles stale ad-hoc signatures cleanly.
             openSettings(kind)
         case .notifications:
             // The cached UI state may predate the click. Only a fresh, explicit

@@ -12,6 +12,7 @@ struct ClipboardPanelView: View {
     var onTogglePin: (UUID) -> Void
     var onDelete: (UUID) -> Void
     var onClose: () -> Void
+    var onPreviewImage: (ClipItem) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var scheme
     @FocusState private var searchFocused: Bool
@@ -352,6 +353,9 @@ struct ClipboardPanelView: View {
             if let plainTitle = item.plainTextMenuTitle {
                 Button(plainTitle) { onPaste(item, true) }
             }
+            if item.kind == .image {
+                Button("放大预览") { onPreviewImage(item) }
+            }
             Divider()
             Button("复制到剪贴板") { onCopy(item) }
             Button(item.pinned ? "取消收藏" : "收藏") { onTogglePin(item.id) }
@@ -424,15 +428,36 @@ struct ClipboardPanelView: View {
         case .image:
             if let image = store.image(for: item) {
                 VStack(spacing: 10) {
-                    Image(nsImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: .infinity, maxHeight: 300)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(BenchTheme.stroke, lineWidth: 0.8)
-                        )
+                    ZStack(alignment: .topTrailing) {
+                        Image(nsImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: 300)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(BenchTheme.stroke, lineWidth: 0.8)
+                            )
+                            .onTapGesture { onPreviewImage(item) }
+                            .clipHistoryDrag(item: item, store: store)
+                            .help("点击放大预览（或按空格）；按住可直接拖出为 PNG 文件")
+
+                        Button {
+                            onPreviewImage(item)
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.9))
+                                .frame(width: 24, height: 24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(Color.black.opacity(0.55))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .padding(8)
+                        .help("放大预览 (Space)")
+                    }
                     Text(item.imageSize ?? "")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(BenchTheme.tertiary)
@@ -489,6 +514,12 @@ struct ClipboardPanelView: View {
                 KeyCap(text: "⌫")
                 Text("删除").font(.system(size: 9.5)).foregroundStyle(BenchTheme.tertiary)
             }
+            if selectedItem?.kind == .image {
+                HStack(spacing: 4) {
+                    KeyCap(text: "Space")
+                    Text("放大").font(.system(size: 9.5)).foregroundStyle(BenchTheme.tertiary)
+                }
+            }
             HStack(spacing: 4) {
                 KeyCap(text: "⌘P")
                 Text("收藏").font(.system(size: 9.5)).foregroundStyle(BenchTheme.tertiary)
@@ -508,6 +539,10 @@ struct ClipboardPanelView: View {
         .padding(.vertical, 10)
         .onAppear {
             optionPressed = NSEvent.modifierFlags.contains(.option)
+            if let existing = optionMonitor {
+                NSEvent.removeMonitor(existing)
+                optionMonitor = nil
+            }
             optionMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
                 optionPressed = event.modifierFlags.contains(.option)
                 return event

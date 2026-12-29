@@ -5,41 +5,78 @@ protocol BluetoothBatteryProbing: Sendable {
     func fetchDevices() async -> [BluetoothBatteryDevice]
 }
 
-final class LiveBluetoothBatteryProvider: BluetoothBatteryProbing {
+final class LiveBluetoothBatteryProvider: BluetoothBatteryProbing, @unchecked Sendable {
+    private let cacheLock = NSLock()
+    private var lastPmset: (entries: [PmsetBatteryEntry], updatedAt: Date)?
+    private var lastSystemProfiler: (entries: [SPBluetoothDeviceEntry], updatedAt: Date)?
+    private let timeoutFallbackWindow: TimeInterval = 60
+
     func fetchDevices() async -> [BluetoothBatteryDevice] {
-        await Task.detached(priority: .utility) {
-            let pmsetText = Self.runCommand("/usr/bin/pmset", arguments: ["-g", "accps"], timeout: 3.0)
-                .flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            let spData = Self.runCommand("/usr/sbin/system_profiler", arguments: ["SPBluetoothDataType", "-json"], timeout: 4.0)
-                ?? Data()
-
-            let pmsetEntries = PmsetAccessoryParser.parse(pmsetText)
-            let spEntries = SystemProfilerBluetoothParser.parse(spData)
-            let iokitEntries = Self.readIOKitBluetoothHIDEntries()
-
-            var merged = BluetoothBatteryMerger.merge(
-                connectedBT: spEntries,
-                pmset: pmsetEntries,
-                iokit: iokitEntries
-            )
-
-            // Append Logitech 2.4GHz Unifying/Bolt devices read via Vendor HID++ 2.0 (0xFF00).
-            let existingNames = Set(merged.map { BluetoothBatteryMerger.normalizeName($0.name) })
-            let logitechDevices = LogitechHIDPPBatteryReader.shared.fetchDevices()
-            for dev in logitechDevices {
-                let norm = BluetoothBatteryMerger.normalizeName(dev.name)
-                if !existingNames.contains(norm) {
-                    merged.append(dev)
-                }
-            }
-            merged.sort {
-                if $0.kind.sortOrder != $1.kind.sortOrder {
-                    return $0.kind.sortOrder < $1.kind.sortOrder
-                }
-                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
-            }
-            return merged
+        async let pmsetRaw = Task.detached(priority: .utility) {
+            Self.runCommand("/usr/bin/pmset", arguments: ["-g", "accps"], timeout: 3.0)
+                .flatMap { String(data: $0, encoding: .utf8) }
         }.value
+
+        async let spRaw = Task.detached(priority: .utility) {
+            Self.runCommand("/usr/sbin/system_profiler", arguments: ["SPBluetoothDataType", "-json"], timeout: 4.5)
+        }.value
+
+        async let iokitEntries = Task.detached(priority: .utility) {
+            Self.readIOKitBluetoothHIDEntries()
+        }.value
+
+        async let logitechDevices = Task.detached(priority: .utility) {
+            LogitechHIDPPBatteryReader.shared.fetchDevices()
+        }.value
+
+        let (pmsetText, spData, iokit, logitech) = await (pmsetRaw, spRaw, iokitEntries, logitechDevices)
+        let now = Date()
+
+        let pmsetEntries: [PmsetBatteryEntry] = cacheLock.withLock {
+            if let pmsetText {
+                let parsed = PmsetAccessoryParser.parse(pmsetText)
+                lastPmset = (parsed, now)
+                return parsed
+            }
+            if let cached = lastPmset, now.timeIntervalSince(cached.updatedAt) <= timeoutFallbackWindow {
+                return cached.entries
+            }
+            return []
+        }
+
+        let spEntries: [SPBluetoothDeviceEntry] = cacheLock.withLock {
+            if let spData {
+                let parsed = SystemProfilerBluetoothParser.parse(spData)
+                lastSystemProfiler = (parsed, now)
+                return parsed
+            }
+            if let cached = lastSystemProfiler, now.timeIntervalSince(cached.updatedAt) <= timeoutFallbackWindow {
+                return cached.entries
+            }
+            return []
+        }
+
+        var merged = BluetoothBatteryMerger.merge(
+            connectedBT: spEntries,
+            pmset: pmsetEntries,
+            iokit: iokit
+        )
+
+        // Append Logitech 2.4GHz Unifying/Bolt devices read via Vendor HID++ 2.0 (0xFF00).
+        let existingNames = Set(merged.map { BluetoothBatteryMerger.normalizeName($0.name) })
+        for dev in logitech {
+            let norm = BluetoothBatteryMerger.normalizeName(dev.name)
+            if !existingNames.contains(norm) {
+                merged.append(dev)
+            }
+        }
+        merged.sort {
+            if $0.kind.sortOrder != $1.kind.sortOrder {
+                return $0.kind.sortOrder < $1.kind.sortOrder
+            }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        return merged
     }
 
     private static func readIOKitBluetoothHIDEntries() -> [IOKitBluetoothEntry] {

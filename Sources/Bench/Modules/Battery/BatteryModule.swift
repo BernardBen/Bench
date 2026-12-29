@@ -46,6 +46,7 @@ final class BatteryModule: BaseModule {
     private var fallbackTimer: Timer?
     private var powerSourceRunLoopSource: CFRunLoopSource?
     private var wakeObserver: NSObjectProtocol?
+    private var bluetoothStatusObserver: NSObjectProtocol?
     private var lastNotifiedAt: [String: Date] = [:]
     private var callbackToken: BatteryPowerCallbackBox?
 
@@ -131,6 +132,10 @@ final class BatteryModule: BaseModule {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
         }
+        if let bluetoothStatusObserver {
+            DistributedNotificationCenter.default().removeObserver(bluetoothStatusObserver)
+            self.bluetoothStatusObserver = nil
+        }
         isRefreshing = false
         setStatus("已暂停")
     }
@@ -184,7 +189,7 @@ final class BatteryModule: BaseModule {
                     self?.refreshIfStale(maxAge: 2)
                 }
             }
-            let ptr = Unmanaged.passRetained(box).toOpaque()
+            let ptr = Unmanaged.passUnretained(box).toOpaque()
             if let source = IOPSNotificationCreateRunLoopSource({ ctx in
                 guard let ctx else { return }
                 let box = Unmanaged<BatteryPowerCallbackBox>.fromOpaque(ctx).takeUnretainedValue()
@@ -193,8 +198,6 @@ final class BatteryModule: BaseModule {
                 callbackToken = box
                 powerSourceRunLoopSource = source
                 CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-            } else {
-                Unmanaged<BatteryPowerCallbackBox>.fromOpaque(ptr).release()
             }
         }
 
@@ -210,12 +213,26 @@ final class BatteryModule: BaseModule {
             }
         }
 
-        if fallbackTimer == nil {
-            fallbackTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+        if bluetoothStatusObserver == nil {
+            bluetoothStatusObserver = DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.apple.bluetooth.status"),
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.refreshIfStale(maxAge: 240)
+                    self?.refreshIfStale(maxAge: 1)
                 }
             }
+        }
+
+        if fallbackTimer == nil {
+            let timer = Timer(timeInterval: 45, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshIfStale(maxAge: 40)
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            fallbackTimer = timer
         }
     }
 

@@ -21,6 +21,7 @@ struct WorkbenchNavigation: Equatable {
         case .module(let module):
             switch module {
             case .clipboard: select(.clipboard)
+            case .capture: select(.capture)
             case .mouse: select(.mouse)
             case .windowTiling: select(.windowTiling)
             case .battery: select(.battery)

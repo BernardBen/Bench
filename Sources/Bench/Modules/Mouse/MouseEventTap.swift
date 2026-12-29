@@ -248,6 +248,9 @@ final class MouseEventTap {
     private let eventSink: (CGEvent) -> Void
     private let actionSink: (MouseAction) -> Void
     private let clock: () -> CFTimeInterval
+    private let isSystemOverlayVisible: @MainActor () -> Bool
+    private var lastOverlayCheckTime: CFTimeInterval = -1
+    private var cachedOverlayVisible = false
     let engine: SmoothScrollEngine
 
     weak var module: MouseModule?
@@ -258,6 +261,7 @@ final class MouseEventTap {
         eventSink: @escaping (CGEvent) -> Void = { $0.post(tap: .cgSessionEventTap) },
         actionSink: @escaping (MouseAction) -> Void = { MouseActionRunner.perform($0) },
         clock: @escaping () -> CFTimeInterval = { CACurrentMediaTime() },
+        isSystemOverlayVisible: @escaping @MainActor () -> Bool = { MouseEventTap.liveSystemOverlayVisible() },
         automaticallySchedulesTicks: Bool = true,
         processingInitiallyActive: Bool = false
     ) {
@@ -267,6 +271,7 @@ final class MouseEventTap {
         self.eventSink = eventSink
         self.actionSink = actionSink
         self.clock = clock
+        self.isSystemOverlayVisible = isSystemOverlayVisible
         self.engine = SmoothScrollEngine(
             eventSink: eventSink,
             duration: { configuration().smoothDuration },
@@ -502,10 +507,11 @@ final class MouseEventTap {
 
     private func shouldSmooth(_ event: CGEvent, configuration config: MouseEventConfiguration, target: MouseScrollTarget) -> Bool {
         guard config.smoothEnabled else { return false }
+        if target.bundleIdentifier == "com.apple.dock" { return false }
         if let app = target.bundleIdentifier, config.disabledApps.contains(app) { return false }
-        // Let Bench's full-screen Launchpad handle discrete wheel notches directly for 1-notch = 1-page precision.
-        if target.processID == ProcessInfo.processInfo.processIdentifier,
-           NSApp.windows.contains(where: { $0.isVisible && $0.level.rawValue >= NSWindow.Level.statusBar.rawValue }) {
+        // Let Bench's full-screen Launchpad and macOS System Launchpad / Mission Control
+        // handle discrete wheel notches natively for crisp 1-notch = 1-page transitions.
+        if checkSystemOverlayVisible() {
             return false
         }
         if config.bypassModifiers {
@@ -538,6 +544,43 @@ final class MouseEventTap {
         dy *= config.smoothStep * accel
         dx *= config.smoothStep * config.horizontalSensitivity * accel
         engine.ingest(dx: dx, dy: dy, at: event.location)
+    }
+
+    private func checkSystemOverlayVisible() -> Bool {
+        let now = clock()
+        if lastOverlayCheckTime >= 0 && now - lastOverlayCheckTime < 0.15 {
+            return cachedOverlayVisible
+        }
+        lastOverlayCheckTime = now
+        cachedOverlayVisible = isSystemOverlayVisible()
+        return cachedOverlayVisible
+    }
+
+    /// Detects Bench's own Launchpad overlay or macOS System Launchpad / Mission Control
+    /// (`com.apple.dock` full-screen overlay window at layer > 0) without requiring Screen Recording.
+    @MainActor
+    private static func liveSystemOverlayVisible() -> Bool {
+        if NSApp.windows.contains(where: { $0.isVisible && $0.level.rawValue >= NSWindow.Level.statusBar.rawValue }) {
+            return true
+        }
+        guard let dockPID = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier else {
+            return false
+        }
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        for info in list {
+            guard let ownerPID = info[kCGWindowOwnerPID as String] as? Int32, ownerPID == dockPID else { continue }
+            let layer = info[kCGWindowLayer as String] as? Int ?? 0
+            guard layer > 0 else { continue }
+            if let bounds = info[kCGWindowBounds as String] as? [String: Any],
+               let width = (bounds["Width"] as? NSNumber)?.doubleValue,
+               let height = (bounds["Height"] as? NSNumber)?.doubleValue,
+               width >= 600 && height >= 400 {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: Buttons

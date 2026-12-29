@@ -7,6 +7,8 @@ struct StorageModuleTests {
         var strings: [String: String] = [:]
         var ints: [String: Int] = [:]
         var bools: [String: Bool] = [:]
+        var disabledAgents: [String: Bool] = [:]
+        var clearedPaths: [String] = []
 
         private func k(_ domain: String, _ key: String) -> String { "\(domain)::\(key)" }
 
@@ -22,6 +24,12 @@ struct StorageModuleTests {
         }
         func setBool(_ value: Bool?, forKey key: String, domain: String) {
             bools[k(domain, key)] = value
+        }
+        func setLaunchAgentDisabled(_ disabled: Bool, label: String) {
+            disabledAgents[label] = disabled
+        }
+        func clearCachedUpdaterPayloads(at relativePaths: [String]) {
+            clearedPaths.append(contentsOf: relativePaths)
         }
     }
 
@@ -73,25 +81,32 @@ struct StorageModuleTests {
     @Test func updateBlockerTogglesAndRestoresMAUKeystoneAndSparkle() {
         let backend = MemoryUpdateBackend()
 
-        // Microsoft MAU
+        // Microsoft MAU + EdgeUpdater
         #expect(!UpdateBlockerService.isBlocked(mechanism: .microsoftMAU, backend: backend))
         UpdateBlockerService.setBlocked(true, mechanism: .microsoftMAU, backend: backend)
         #expect(UpdateBlockerService.isBlocked(mechanism: .microsoftMAU, backend: backend))
+        #expect(backend.disabledAgents["com.microsoft.EdgeUpdater.wake"] == true)
+        #expect(backend.clearedPaths.contains("Library/Application Support/Microsoft/EdgeUpdater/crx_cache"))
         UpdateBlockerService.setBlocked(false, mechanism: .microsoftMAU, backend: backend)
         #expect(!UpdateBlockerService.isBlocked(mechanism: .microsoftMAU, backend: backend))
+        #expect(backend.disabledAgents["com.microsoft.EdgeUpdater.wake"] == false)
 
-        // Google Chrome Keystone
+        // Google Chrome GoogleUpdater + Keystone
         #expect(!UpdateBlockerService.isBlocked(mechanism: .googleKeystone, backend: backend))
         UpdateBlockerService.setBlocked(true, mechanism: .googleKeystone, backend: backend)
         #expect(UpdateBlockerService.isBlocked(mechanism: .googleKeystone, backend: backend))
+        #expect(backend.disabledAgents["com.google.GoogleUpdater.wake"] == true)
+        #expect(backend.clearedPaths.contains("Library/Application Support/Google/GoogleUpdater/crx_cache"))
         UpdateBlockerService.setBlocked(false, mechanism: .googleKeystone, backend: backend)
         #expect(!UpdateBlockerService.isBlocked(mechanism: .googleKeystone, backend: backend))
+        #expect(backend.disabledAgents["com.google.GoogleUpdater.wake"] == false)
 
         // Sparkle app
         let sparkle = UpdateMechanism.sparkle(domain: "com.example.App")
         #expect(!UpdateBlockerService.isBlocked(mechanism: sparkle, backend: backend))
         UpdateBlockerService.setBlocked(true, mechanism: sparkle, backend: backend)
         #expect(UpdateBlockerService.isBlocked(mechanism: sparkle, backend: backend))
+        #expect(backend.bool(forKey: "SUDownloadUpdates", domain: "com.example.App") == false)
         UpdateBlockerService.setBlocked(false, mechanism: sparkle, backend: backend)
         #expect(!UpdateBlockerService.isBlocked(mechanism: sparkle, backend: backend))
     }

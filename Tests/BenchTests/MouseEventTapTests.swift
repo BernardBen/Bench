@@ -8,6 +8,7 @@ private final class MouseTapFixture {
     var configuration = MouseEventConfiguration()
     var target = MouseScrollTarget(processID: 123, bundleIdentifier: "test.first")
     var time: Double = 1
+    var systemOverlayVisible = false
     var events: [CGEvent] = []
     var actions: [MouseAction] = []
     var didEmitEvent: (() -> Void)?
@@ -25,6 +26,7 @@ private final class MouseTapFixture {
             self.didEmitAction?()
         },
         clock: { [unowned self] in self.time },
+        isSystemOverlayVisible: { [unowned self] in self.systemOverlayVisible },
         automaticallySchedulesTicks: false,
         processingInitiallyActive: processingInitiallyActive
     )
@@ -494,5 +496,21 @@ struct MouseEventTapTests {
         #expect(accel.multiplier(dx: 0, dy: 12, at: 1.74) == 1.0)
         // Pause resets to 1.0x
         #expect(accel.multiplier(dx: 0, dy: 12, at: 2.20) == 1.0)
+    }
+
+    @MainActor
+    @Test
+    func testSmoothScrollBypassesSystemLaunchpadOverlay() async {
+        let fixture = MouseTapFixture()
+        fixture.systemOverlayVisible = true
+        let wheel = fixture.scroll()
+        // Must pass through natively (not swallowed) so macOS System Launchpad pages cleanly.
+        #expect(!fixture.send(wheel))
+        #expect(!fixture.tap.engine.isActive)
+
+        fixture.systemOverlayVisible = false
+        fixture.time += 0.25
+        #expect(fixture.send(fixture.scroll()))
+        #expect(fixture.tap.engine.isActive)
     }
 }

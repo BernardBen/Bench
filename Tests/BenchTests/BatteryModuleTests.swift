@@ -264,14 +264,62 @@ struct BatteryModuleTests {
         #expect(LogitechHIDPPCodec.deviceKind(forHIDPPType: 4, fallbackName: "T651") == .trackpad)
         #expect(LogitechHIDPPCodec.shortDisplayName("Wireless Mobile Mouse MX Anywhere 2S") == "MX Anywhere 2S")
         #expect(LogitechHIDPPCodec.shortDisplayName("Logitech Wireless Keyboard MX Keys") == "MX Keys")
-        #expect(LogitechHIDPPCodec.shortDisplayName("G304 LIGHTSPEED Wireless Gaming Mouse") == "G304")
-        #expect(LogitechHIDPPCodec.shortDisplayName("Logitech G304 Wireless Gaming Mouse") == "G304")
-        #expect(LogitechHIDPPCodec.shortDisplayName("G502 X PLUS LIGHTSPEED Wireless Gaming Mouse") == "G502 X PLUS")
-        #expect(LogitechHIDPPCodec.shortDisplayName("PRO X SUPERLIGHT Wireless Gaming Mouse") == "PRO X SUPERLIGHT")
-        #expect(LogitechHIDPPCodec.shortDisplayName("MX Mechanical Wireless Illuminated Performance Keyboard") == "MX Mechanical")
-        #expect(LogitechHIDPPCodec.shortDisplayName("Logitech K380 Multi-Device Bluetooth Keyboard") == "K380")
-        #expect(LogitechHIDPPCodec.shortDisplayName("Pebble M350 Wireless Mouse") == "Pebble M350")
-        #expect(LogitechHIDPPCodec.shortDisplayName("Apple Magic Mouse") == "Apple Magic Mouse")
-        #expect(LogitechHIDPPCodec.shortDisplayName("AirPods Pro") == "AirPods Pro")
+    }
+
+    @Test func logitechHIDPPDeviceCacheRetainsSleepingMouseUntilUnpluggedOrExpired() {
+        var cache = LogitechHIDPPDeviceCache(graceInterval: 600)
+        let receiver = "046d:c52b:14100000"
+        let t0 = Date(timeIntervalSince1970: 1000)
+        let mouse65 = BluetoothBatteryDevice(
+            id: "hidpp:\(receiver):1",
+            name: "MX Anywhere 2S",
+            address: nil,
+            kind: .mouse,
+            reading: BluetoothBatteryReading(main: 65, isCharging: false)
+        )
+
+        // 1. Live reading populates cache.
+        let initial = cache.reconcile(activeReceiverKeys: [receiver], liveByReceiver: [receiver: [mouse65]], now: t0)
+        #expect(initial == [mouse65])
+
+        // 2. Mouse sleeps (times out) 5 minutes later while receiver is still attached -> retained.
+        let sleeping = cache.reconcile(
+            activeReceiverKeys: [receiver],
+            liveByReceiver: [receiver: []],
+            now: t0.addingTimeInterval(300)
+        )
+        #expect(sleeping == [mouse65])
+
+        // 3. Mouse wakes up with updated level -> replaces cached level.
+        let mouse60 = BluetoothBatteryDevice(
+            id: "hidpp:\(receiver):1",
+            name: "MX Anywhere 2S",
+            address: nil,
+            kind: .mouse,
+            reading: BluetoothBatteryReading(main: 60, isCharging: false)
+        )
+        let woke = cache.reconcile(
+            activeReceiverKeys: [receiver],
+            liveByReceiver: [receiver: [mouse60]],
+            now: t0.addingTimeInterval(360)
+        )
+        #expect(woke == [mouse60])
+
+        // 4. Grace window expires -> pruned.
+        let expired = cache.reconcile(
+            activeReceiverKeys: [receiver],
+            liveByReceiver: [receiver: []],
+            now: t0.addingTimeInterval(1000)
+        )
+        #expect(expired.isEmpty)
+
+        // 5. Receiver unplugged -> immediately purged even within grace window.
+        _ = cache.reconcile(activeReceiverKeys: [receiver], liveByReceiver: [receiver: [mouse60]], now: t0)
+        let unplugged = cache.reconcile(
+            activeReceiverKeys: [],
+            liveByReceiver: [:],
+            now: t0.addingTimeInterval(10)
+        )
+        #expect(unplugged.isEmpty)
     }
 }

@@ -24,6 +24,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var tilingItem: NSMenuItem?
     private var tilingMenu: NSMenu?
     private var clipboardItem: NSMenuItem?
+    private var captureItem: NSMenuItem?
+    private var captureDynamicItems: [NSMenuItem] = []
     private var launchpadItem: NSMenuItem?
     private var toolsMenu: NSMenu?
     private var batteryAnchorSeparator: NSMenuItem?
@@ -63,9 +65,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             Task { @MainActor in self?.statusItem.isVisible = visible }
         }
 
-        model.battery.$devices
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
+        // Use DispatchQueue.main (not RunLoop.main) so live updates still fire while
+        // the NSMenu is open in .eventTracking run loop mode.
+        Publishers.CombineLatest(model.battery.$devices, model.battery.$isRefreshing)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _, _ in
                 guard let self, self.isMenuOpen else { return }
                 self.rebuildBatteryMenuSection()
             }
@@ -105,6 +109,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         clipboard.image = symbol("doc.on.clipboard")
         menu.addItem(clipboard)
         clipboardItem = clipboard
+
+        let capture = NSMenuItem(title: "区域截图", action: #selector(startRegionCapture), keyEquivalent: "")
+        capture.target = self
+        capture.image = symbol("viewfinder")
+        menu.addItem(capture)
+        captureItem = capture
 
         let launchpad = NSMenuItem(title: "启动台", action: #selector(openLaunchpad), keyEquivalent: "")
         launchpad.target = self
@@ -177,13 +187,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         clipboardItem?.isHidden = !model.clipboard.isEnabled
         clipboardItem?.title = "剪贴板历史（\(model.clipboard.store.items.count)）"
+        captureItem?.isHidden = !model.capture.isEnabled
+        if let captureItem {
+            applyMenuShortcut(model.shortcuts.combo(for: .captureRegion), to: captureItem, enabled: model.capture.isEnabled)
+        }
+        rebuildCaptureDynamicMenuItems()
         launchpadItem?.isHidden = !model.launchpad.enabled
         toolsMenu?.items.forEach { item in
             guard let raw = item.representedObject as? String, let id = ModuleID(rawValue: raw) else { return }
             item.state = (model.module(id)?.isEnabled ?? false) ? .on : .off
         }
         if model.battery.isEnabled && model.battery.showInMenuBar {
-            model.battery.refreshIfStale(maxAge: 15)
+            model.battery.refreshIfStale(maxAge: 1.5)
         }
         rebuildBatteryMenuSection()
     }
@@ -253,6 +268,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 .paragraphStyle: style
             ]
         ))
+        item.keyEquivalent = ""
+        item.keyEquivalentModifierMask = []
         item.attributedTitle = result
     }
 
@@ -415,6 +432,89 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func openClipboard() {
         model.toggleClipboard()
+    }
+
+    @objc private func startRegionCapture() {
+        launchpadHandoff.request { [weak self] in self?.model.startRegionCapture() }
+    }
+
+    private func rebuildCaptureDynamicMenuItems() {
+        for item in captureDynamicItems {
+            if item.menu === menu {
+                menu.removeItem(item)
+            }
+        }
+        captureDynamicItems.removeAll()
+
+        guard model.capture.isEnabled, let anchor = captureItem else { return }
+        let baseIndex = menu.index(of: anchor)
+        guard baseIndex >= 0 else { return }
+
+        var additions: [NSMenuItem] = []
+        if model.capture.isRecordingActive {
+            let finishRec = NSMenuItem(title: "完成当前录屏", action: #selector(finishActiveRecordingMenu), keyEquivalent: "")
+            finishRec.target = self
+            finishRec.image = symbol("stop.circle.fill")
+            additions.append(finishRec)
+
+            let cancelRec = NSMenuItem(title: "取消当前录屏", action: #selector(cancelActiveRecordingMenu), keyEquivalent: "")
+            cancelRec.target = self
+            cancelRec.image = symbol("xmark.circle")
+            additions.append(cancelRec)
+        }
+        if model.capture.isLongShotActive {
+            let finishLong = NSMenuItem(title: "完成当前长截图", action: #selector(finishActiveLongShotMenu), keyEquivalent: "")
+            finishLong.target = self
+            finishLong.image = symbol("checkmark.circle")
+            additions.append(finishLong)
+
+            let cancelLong = NSMenuItem(title: "取消当前长截图", action: #selector(cancelActiveLongShotMenu), keyEquivalent: "")
+            cancelLong.target = self
+            cancelLong.image = symbol("xmark.circle")
+            additions.append(cancelLong)
+        }
+        if model.capture.hasClickThroughPins {
+            let restorePins = NSMenuItem(title: "解除全部贴图穿透", action: #selector(disableAllPinClickThroughMenu), keyEquivalent: "")
+            restorePins.target = self
+            restorePins.image = symbol("hand.raised")
+            additions.append(restorePins)
+        }
+        let pinCount = model.capture.activePinCount
+        if pinCount > 0 {
+            let closePins = NSMenuItem(title: "关闭全部贴图（\(pinCount)）", action: #selector(closeAllPinsMenu), keyEquivalent: "")
+            closePins.target = self
+            closePins.image = symbol("pin.slash")
+            additions.append(closePins)
+        }
+
+        for (offset, item) in additions.enumerated() {
+            menu.insertItem(item, at: baseIndex + 1 + offset)
+            captureDynamicItems.append(item)
+        }
+    }
+
+    @objc private func finishActiveRecordingMenu() {
+        model.capture.finishActiveRecording()
+    }
+
+    @objc private func cancelActiveRecordingMenu() {
+        model.capture.cancelActiveRecording()
+    }
+
+    @objc private func finishActiveLongShotMenu() {
+        model.capture.finishActiveLongShot()
+    }
+
+    @objc private func cancelActiveLongShotMenu() {
+        model.capture.cancelActiveLongShot()
+    }
+
+    @objc private func disableAllPinClickThroughMenu() {
+        model.capture.disableAllPinClickThrough()
+    }
+
+    @objc private func closeAllPinsMenu() {
+        model.capture.closeAllPins()
     }
 
     func menuDidClose(_ menu: NSMenu) {

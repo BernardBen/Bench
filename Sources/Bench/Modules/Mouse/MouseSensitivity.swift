@@ -60,15 +60,30 @@ final class MouseSensitivityController {
             defer { NXCloseEventStatus(handle) }
             let kr = IOHIDSetAccelerationWithKey(handle, kIOHIDMouseAccelerationTypeKey as CFString, speed)
             return kr == KERN_SUCCESS
+        },
+        loadSavedPreset: {
+            Defaults.mouseSpeedPresetRaw.flatMap(MouseSpeedPreset.init(rawValue:))
+        },
+        savePreset: { preset in
+            Defaults.mouseSpeedPresetRaw = preset.rawValue
         }
     )
 
     private let getSpeed: () -> Double?
     private let setSpeed: (Double) -> Bool
+    private let loadSavedPreset: () -> MouseSpeedPreset?
+    private let savePreset: (MouseSpeedPreset) -> Void
 
-    init(getSpeed: @escaping () -> Double?, setSpeed: @escaping (Double) -> Bool) {
+    init(
+        getSpeed: @escaping () -> Double?,
+        setSpeed: @escaping (Double) -> Bool,
+        loadSavedPreset: @escaping () -> MouseSpeedPreset? = { nil },
+        savePreset: @escaping (MouseSpeedPreset) -> Void = { _ in }
+    ) {
         self.getSpeed = getSpeed
         self.setSpeed = setSpeed
+        self.loadSavedPreset = loadSavedPreset
+        self.savePreset = savePreset
     }
 
     func currentSpeed() -> Double? {
@@ -76,13 +91,23 @@ final class MouseSensitivityController {
     }
 
     func currentPreset() -> MouseSpeedPreset {
-        guard let speed = getSpeed() else { return .standard }
-        return MouseSpeedPreset.nearest(to: speed)
+        if let speed = getSpeed() {
+            return MouseSpeedPreset.nearest(to: speed)
+        }
+        return loadSavedPreset() ?? .standard
     }
 
     @discardableResult
     func apply(_ preset: MouseSpeedPreset) -> Bool {
-        setSpeed(preset.speed)
+        savePreset(preset)
+        return setSpeed(preset.speed)
+    }
+
+    /// Re-applies the user's explicitly chosen preset after launch, sleep/wake, or USB reconnect.
+    @discardableResult
+    func reapplySavedPreset() -> Bool {
+        guard let saved = loadSavedPreset() else { return false }
+        return setSpeed(saved.speed)
     }
 
     @discardableResult

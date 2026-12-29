@@ -98,6 +98,17 @@ final class ClipboardPanelController: NSObject {
     private let monitor: ClipboardMonitor
 
     private var panel: ClipPanel?
+    private lazy var lightbox: ClipboardImageLightboxController = {
+        let controller = ClipboardImageLightboxController()
+        controller.onCopy = { [weak self] item in self?.copyOnly(item) }
+        controller.onPaste = { [weak self] item in self?.paste(item, plain: false) }
+        controller.onDidClose = { [weak self] in
+            if let panel = self?.panel, panel.isVisible {
+                panel.makeKeyAndOrderFront(nil)
+            }
+        }
+        return controller
+    }()
     private var keyMonitor: Any?
     private var lastExternalApp: NSRunningApplication?
     private var openedFromBench = false
@@ -177,6 +188,7 @@ final class ClipboardPanelController: NSObject {
 
     func hide(restoreFocus: Bool = true) {
         pasteGeneration += 1
+        lightbox.close()
         guard let panel, panel.isVisible else { return }
         let shouldRestoreExternal = restoreFocus && !openedFromBench && panel.isKeyWindow
         let target = shouldRestoreExternal ? pasteDestination() : nil
@@ -258,8 +270,21 @@ final class ClipboardPanelController: NSObject {
             },
             onClose: { [weak self] in
                 self?.hide(restoreFocus: true)
+            },
+            onPreviewImage: { [weak self] item in
+                self?.toggleImagePreview(for: item)
             }
         )
+    }
+
+    func toggleImagePreview(for item: ClipItem) {
+        guard item.kind == .image else { return }
+        if lightbox.activeItemID == item.id {
+            lightbox.close()
+            return
+        }
+        guard let image = store.image(for: item) else { return }
+        lightbox.show(item: item, image: image, relativeTo: panel?.screen)
     }
 
     private func position(_ panel: NSPanel) {
@@ -312,6 +337,13 @@ final class ClipboardPanelController: NSObject {
         }
 
         switch event.keyCode {
+        case 49: // space -> Maccy-style image zoom preview when not typing in search
+            if !isSearchFieldFocused, actionFlags.isEmpty,
+               let item = model.selectedItem, item.kind == .image {
+                toggleImagePreview(for: item)
+                return nil
+            }
+            return event
         case 53: // esc
             if isSearchFieldFocused || !model.query.isEmpty {
                 if !model.query.isEmpty { model.query = "" }

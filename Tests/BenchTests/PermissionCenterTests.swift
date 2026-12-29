@@ -46,7 +46,7 @@ struct PermissionCenterTests {
         #expect(center.isChecking && center.lastCheckedAt == nil && center.states.isEmpty)
         f.reads[0](.denied)
         let denied = center.snapshot
-        #expect(denied == PermissionSnapshot(states: [.accessibility: .denied, .notifications: .denied],
+        #expect(denied == PermissionSnapshot(states: [.accessibility: .denied, .screenRecording: .denied, .notifications: .denied],
                                              lastCheckedAt: f.time, isChecking: false))
 
         f.time.addTimeInterval(1)
@@ -61,7 +61,7 @@ struct PermissionCenterTests {
         f.trusted = false
         center.refresh()
         f.reads[2](.denied)
-        #expect(center.states == [.accessibility: .denied, .notifications: .denied])
+        #expect(center.states == [.accessibility: .denied, .screenRecording: .denied, .notifications: .denied])
         #expect(center.lastCheckedAt == f.time && !center.isChecking)
         #expect(seen.map(\.isChecking) == [true, false, true, false, true, false])
         #expect(seen.filter { !$0.isChecking }.allSatisfy { Set($0.states.keys) == Set(PermissionKind.supported) })
@@ -122,7 +122,7 @@ struct PermissionCenterTests {
         f.trusted = true
         f.timeouts[0]() // Advance the injected deadline; no real sleep.
         #expect(!center.isChecking && center.lastCheckedAt == f.time && center.snapshot.retryUnavailableServices)
-        #expect(center.states == [.accessibility: .granted, .notifications: .unknown])
+        #expect(center.states == [.accessibility: .granted, .screenRecording: .denied, .notifications: .unknown])
         #expect(f.cancelledTimeouts == [0])
         center.refresh()
         f.timeouts[0]() // Queued old deadline and UN callback cannot end the new read.

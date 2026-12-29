@@ -43,6 +43,7 @@ enum BenchTheme {
     static let onAccent = Color.adaptive(light: 0xFFFFFF, dark: 0x0A1118)
 
     static let clipboard = Color.adaptive(light: 0x2F6698, dark: 0x64A5E0)
+    static let capture = Color.adaptive(light: 0x2F6698, dark: 0x64A5E0)
     static let mouse = Color.adaptive(light: 0x2F6698, dark: 0x64A5E0)
     static let windowTiling = Color.adaptive(light: 0x2F6698, dark: 0x64A5E0)
     static let battery = Color.adaptive(light: 0x2F6698, dark: 0x64A5E0)
@@ -78,6 +79,7 @@ enum BenchTheme {
     static func tint(for id: ModuleID) -> Color {
         switch id {
         case .clipboard: return clipboard
+        case .capture: return capture
         case .mouse: return mouse
         case .windowTiling: return windowTiling
         case .battery: return battery

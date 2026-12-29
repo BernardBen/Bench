@@ -8,12 +8,12 @@ struct SettingsContentTests {
     func everySelectionMountsOnlyItsModule(selected: SettingsSection) {
         let policy = SettingsContentPolicy(selectedSection: selected)
         #expect(policy.sections == [selected.primarySection])
-        #expect(policy.navigationSections == [.launchpad, .clipboard, .mouse, .windowTiling, .battery, .storage, .general, .permissions, .shortcuts])
+        #expect(policy.navigationSections == [.launchpad, .clipboard, .capture, .mouse, .windowTiling, .battery, .storage, .general, .permissions, .shortcuts])
         #expect(policy.navigationSections.filter { policy.isSelected($0) } == [selected.primarySection])
     }
 
     @Test func featureAndSystemGroupsSplitCleanly() {
-        #expect(SettingsDirectoryGroup.tools.members == [.launchpad, .clipboard, .mouse, .windowTiling, .battery, .storage])
+        #expect(SettingsDirectoryGroup.tools.members == [.launchpad, .clipboard, .capture, .mouse, .windowTiling, .battery, .storage])
         #expect(SettingsDirectoryGroup.system.members == [.general, .permissions, .shortcuts])
         let displayed = SettingsDirectoryGroup.allCases.flatMap(\.members)
         #expect(displayed == SettingsSection.primarySections)
@@ -28,7 +28,7 @@ struct SettingsContentTests {
     @Test func navigationHasStableUniqueIdentifiers() {
         let policy = SettingsContentPolicy(selectedSection: .general)
         let ids = policy.navigationSections.map(\.id)
-        #expect(ids == ["launchpad", "clipboard", "mouse", "windowTiling", "battery", "storage", "general", "permissions", "shortcuts"])
+        #expect(ids == ["launchpad", "clipboard", "capture", "mouse", "windowTiling", "battery", "storage", "general", "permissions", "shortcuts"])
         #expect(Set(ids).count == ids.count)
     }
 

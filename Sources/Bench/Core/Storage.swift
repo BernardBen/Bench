@@ -179,6 +179,17 @@ enum Defaults {
         set { store.set(newValue, forKey: "mouse.step") }
     }
 
+    static var mouseSpeedPresetRaw: String? {
+        get { store.string(forKey: "mouse.speedPreset") }
+        set {
+            if let newValue {
+                store.set(newValue, forKey: "mouse.speedPreset")
+            } else {
+                store.removeObject(forKey: "mouse.speedPreset")
+            }
+        }
+    }
+
     static var mouseSmoothDuration: Double {
         get { store.object(forKey: "mouse.duration") == nil ? 0.20 : store.double(forKey: "mouse.duration") }
         set { store.set(newValue, forKey: "mouse.duration") }
@@ -250,6 +261,45 @@ enum Defaults {
     static var storageHighSwapThresholdGB: Int {
         get { store.object(forKey: "storage.highSwapThresholdGB") == nil ? 8 : store.integer(forKey: "storage.highSwapThresholdGB") }
         set { store.set(newValue, forKey: "storage.highSwapThresholdGB") }
+    }
+
+    // Capture
+    static var captureAutoSnap: Bool {
+        get { store.object(forKey: "capture.autoSnap") == nil ? true : store.bool(forKey: "capture.autoSnap") }
+        set { store.set(newValue, forKey: "capture.autoSnap") }
+    }
+
+    static var captureTerminalPathPaste: Bool {
+        get { store.object(forKey: "capture.terminalPathPaste") == nil ? true : store.bool(forKey: "capture.terminalPathPaste") }
+        set { store.set(newValue, forKey: "capture.terminalPathPaste") }
+    }
+
+    static var captureSaveDirectory: String? {
+        get { store.string(forKey: "capture.saveDirectory") }
+        set { store.set(newValue, forKey: "capture.saveDirectory") }
+    }
+
+    static var captureDefaultLineWidth: Double {
+        get {
+            let v = store.double(forKey: "capture.defaultLineWidth")
+            return v > 0 ? v : 3.0
+        }
+        set { store.set(newValue, forKey: "capture.defaultLineWidth") }
+    }
+
+    static var captureRecordingFormat: String {
+        get { store.string(forKey: "capture.recordingFormat") ?? "mp4" }
+        set { store.set(newValue, forKey: "capture.recordingFormat") }
+    }
+
+    static var captureRecordingSystemAudio: Bool {
+        get { store.object(forKey: "capture.recordingSystemAudio") == nil ? true : store.bool(forKey: "capture.recordingSystemAudio") }
+        set { store.set(newValue, forKey: "capture.recordingSystemAudio") }
+    }
+
+    static var captureRecordingClickRipple: Bool {
+        get { store.object(forKey: "capture.recordingClickRipple") == nil ? true : store.bool(forKey: "capture.recordingClickRipple") }
+        set { store.set(newValue, forKey: "capture.recordingClickRipple") }
     }
 
     static var storageProjectRoots: [String] {

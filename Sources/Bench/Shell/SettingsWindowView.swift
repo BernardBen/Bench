@@ -2,9 +2,9 @@ import SwiftUI
 import AppKit
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case launchpad, clipboard, mouse, windowTiling, battery, storage, general, permissions, shortcuts
+    case launchpad, clipboard, capture, mouse, windowTiling, battery, storage, general, permissions, shortcuts
 
-    static let primarySections: [SettingsSection] = [.launchpad, .clipboard, .mouse, .windowTiling, .battery, .storage, .general, .permissions, .shortcuts]
+    static let primarySections: [SettingsSection] = [.launchpad, .clipboard, .capture, .mouse, .windowTiling, .battery, .storage, .general, .permissions, .shortcuts]
 
     var primarySection: SettingsSection { self }
 
@@ -12,7 +12,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var directoryGroup: SettingsDirectoryGroup {
         switch self {
-        case .launchpad, .clipboard, .mouse, .windowTiling, .battery, .storage: return .tools
+        case .launchpad, .clipboard, .capture, .mouse, .windowTiling, .battery, .storage: return .tools
         case .general, .permissions, .shortcuts: return .system
         }
     }
@@ -21,6 +21,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .launchpad: return "square.grid.3x3"
         case .clipboard: return "doc.on.clipboard"
+        case .capture: return "viewfinder"
         case .mouse: return "computermouse"
         case .windowTiling: return "rectangle.split.2x1"
         case .battery: return "battery.75"
@@ -35,6 +36,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .launchpad: return "square.grid.3x3.fill"
         case .clipboard: return "doc.on.clipboard.fill"
+        case .capture: return "viewfinder"
         case .mouse: return "computermouse.fill"
         case .windowTiling: return "rectangle.split.2x1.fill"
         case .battery: return "battery.75"
@@ -49,6 +51,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .launchpad: return "启动台"
         case .clipboard: return "剪贴板"
+        case .capture: return "截图"
         case .mouse: return "鼠标"
         case .windowTiling: return "窗口分屏"
         case .battery: return "电量监控"
@@ -63,12 +66,13 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .launchpad: return "App 网格与 Dock"
         case .clipboard: return "历史、容量与粘贴"
+        case .capture: return "区域截图、标注与路径粘贴"
         case .mouse: return "滚动、按键与手势"
         case .windowTiling: return "多窗组合分屏与整组还原"
         case .battery: return "蓝牙设备电量与提醒"
         case .storage: return "磁盘预警、清理与禁止更新"
         case .general: return "启动、外观、数据与诊断"
-        case .permissions: return "辅助功能与通知"
+        case .permissions: return "辅助功能、录屏与通知"
         case .shortcuts: return "全局快捷键统一管理"
         }
     }
@@ -76,6 +80,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .launchpad, .clipboard, .shortcuts: return BenchTheme.accent
+        case .capture: return BenchTheme.capture
         case .mouse: return BenchTheme.mouse
         case .windowTiling: return BenchTheme.windowTiling
         case .battery: return BenchTheme.battery
@@ -146,7 +151,13 @@ struct SettingsWindowView: View {
             BenchBackground()
             HStack(spacing: 0) {
                 sidebar
-                    .frame(width: SettingsFormMetrics.sidebarWidth)
+                    .frame(
+                        minWidth: SettingsFormMetrics.sidebarWidth,
+                        idealWidth: SettingsFormMetrics.sidebarWidth,
+                        maxWidth: SettingsFormMetrics.sidebarWidth
+                    )
+                    .layoutPriority(1)
+                    .transaction { $0.animation = nil }
                 Rectangle()
                     .fill(BenchTheme.stroke)
                     .frame(width: 1)
@@ -238,16 +249,24 @@ struct SettingsWindowView: View {
 
             Spacer(minLength: 16)
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(scheme == .dark ? BenchTheme.sidebarDark : BenchTheme.sidebarLight)
         .accessibilityLabel("设置目录")
     }
 
     private func sidebarRow(_ page: SettingsSection) -> some View {
         let idx = SettingsSection.primarySections.firstIndex(of: page) ?? 0
+        let shortcutKey: KeyEquivalent? = if idx < 9 {
+            KeyEquivalent(Character("\(idx + 1)"))
+        } else if idx == 9 {
+            KeyEquivalent("0")
+        } else {
+            nil
+        }
         return SidebarNavRow(
             page: page,
             selected: contentPolicy.isSelected(page),
-            shortcutDigit: idx + 1,
+            shortcutKey: shortcutKey,
             badge: { sidebarBadge(for: page) },
             action: { app.selectSettingsSection(page) }
         )
@@ -260,6 +279,8 @@ struct SettingsWindowView: View {
             SidebarStatusDot(active: app.launchpad.enabled)
         case .clipboard:
             SidebarStatusDot(active: app.clipboard.isEnabled)
+        case .capture:
+            SidebarStatusDot(active: app.capture.isEnabled)
         case .mouse:
             SidebarStatusDot(active: app.mouse.isEnabled)
         case .windowTiling:
@@ -306,6 +327,12 @@ struct SettingsWindowView: View {
             ClipboardSettingsView(module: app.clipboard, onOpenShortcuts: {
                 app.selectSettingsSection(.shortcuts)
             })
+        case .capture:
+            CaptureSettingsView(
+                module: app.capture,
+                onOpenPermissions: { app.selectSettingsSection(.permissions) },
+                onOpenShortcuts: { app.selectSettingsSection(.shortcuts) }
+            )
         case .mouse:
             MouseSettingsView(module: app.mouse)
         case .windowTiling:
@@ -336,18 +363,22 @@ struct SettingsWindowView: View {
 private struct SidebarNavRow<Badge: View>: View {
     let page: SettingsSection
     let selected: Bool
-    let shortcutDigit: Int
+    let shortcutKey: KeyEquivalent?
     @ViewBuilder let badge: () -> Badge
     let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
 
-    private var keyChar: Character {
-        Character("\(shortcutDigit)")
+    var body: some View {
+        rowButton
+            .modifier(OptionalCommandShortcutModifier(key: shortcutKey))
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.11), value: hovering)
+            .accessibilityIdentifier("bench.settings.nav." + page.rawValue)
     }
 
-    var body: some View {
+    private var rowButton: some View {
         Button(action: action) {
             HStack(spacing: 9) {
                 Capsule()
@@ -357,7 +388,7 @@ private struct SidebarNavRow<Badge: View>: View {
                 Image(systemName: selected ? page.activeSymbol : page.symbol)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(selected ? page.tint : (hovering ? BenchTheme.text : BenchTheme.secondary))
-                    .frame(width: 18)
+                    .frame(width: 18, height: 18)
 
                 Text(page.title)
                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
@@ -369,8 +400,7 @@ private struct SidebarNavRow<Badge: View>: View {
             }
             .padding(.leading, 5)
             .padding(.trailing, 10)
-            .padding(.vertical, 7.5)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 33, maxHeight: 33, alignment: .leading)
             .contentShape(Rectangle())
             .background {
                 RoundedRectangle(cornerRadius: 8.5, style: .continuous)
@@ -388,10 +418,19 @@ private struct SidebarNavRow<Badge: View>: View {
             }
         }
         .buttonStyle(.plain)
-        .keyboardShortcut(KeyEquivalent(keyChar), modifiers: .command)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.11), value: hovering)
-        .accessibilityIdentifier("bench.settings.nav." + page.rawValue)
+    }
+}
+
+private struct OptionalCommandShortcutModifier: ViewModifier {
+    let key: KeyEquivalent?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let key {
+            content.keyboardShortcut(key, modifiers: .command)
+        } else {
+            content
+        }
     }
 }
 

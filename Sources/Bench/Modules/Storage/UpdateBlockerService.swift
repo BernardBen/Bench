@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 protocol UpdatePreferenceBackend: Sendable {
     func string(forKey key: String, domain: String) -> String?
@@ -7,6 +8,13 @@ protocol UpdatePreferenceBackend: Sendable {
     func setString(_ value: String?, forKey key: String, domain: String)
     func setInteger(_ value: Int?, forKey key: String, domain: String)
     func setBool(_ value: Bool?, forKey key: String, domain: String)
+    func setLaunchAgentDisabled(_ disabled: Bool, label: String)
+    func clearCachedUpdaterPayloads(at relativePaths: [String])
+}
+
+extension UpdatePreferenceBackend {
+    func setLaunchAgentDisabled(_ disabled: Bool, label: String) {}
+    func clearCachedUpdaterPayloads(at relativePaths: [String]) {}
 }
 
 struct LiveUpdatePreferenceBackend: UpdatePreferenceBackend {
@@ -53,12 +61,77 @@ struct LiveUpdatePreferenceBackend: UpdatePreferenceBackend {
         }
         suite.synchronize()
     }
+
+    func setLaunchAgentDisabled(_ disabled: Bool, label: String) {
+        let uid = getuid()
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let plistPath = home
+            .appendingPathComponent("Library/LaunchAgents/\(label).plist")
+            .path
+        let domainTarget = "gui/\(uid)"
+        let serviceTarget = "\(domainTarget)/\(label)"
+
+        if disabled {
+            if FileManager.default.fileExists(atPath: plistPath) {
+                runLaunchctl(["bootout", domainTarget, plistPath])
+            }
+            runLaunchctl(["disable", serviceTarget])
+        } else {
+            runLaunchctl(["enable", serviceTarget])
+            if FileManager.default.fileExists(atPath: plistPath) {
+                runLaunchctl(["bootstrap", domainTarget, plistPath])
+            }
+        }
+    }
+
+    func clearCachedUpdaterPayloads(at relativePaths: [String]) {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        for rel in relativePaths {
+            let dir = home.appendingPathComponent(rel, isDirectory: true)
+            guard let items = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for item in items {
+                try? fm.removeItem(at: item)
+            }
+        }
+    }
+
+    private func runLaunchctl(_ arguments: [String]) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+        process.waitUntilExit()
+    }
 }
 
 enum UpdateBlockerService {
     static let microsoftMAUDomain = "com.microsoft.autoupdate2"
+    static let microsoftEdgeUpdateDomain = "com.microsoft.EdgeUpdate"
     static let googleKeystoneDomain = "com.google.Keystone.Agent"
+    static let googleKeystonePolicyDomain = "com.google.Keystone"
     static let defaultKeystoneInterval = 18_000
+
+    static let microsoftUpdaterAgents = [
+        "com.microsoft.EdgeUpdater.wake"
+    ]
+    static let googleUpdaterAgents = [
+        "com.google.GoogleUpdater.wake",
+        "com.google.keystone.agent",
+        "com.google.keystone.xpcservice"
+    ]
+    static let microsoftUpdaterCachePaths = [
+        "Library/Application Support/Microsoft/EdgeUpdater/crx_cache"
+    ]
+    static let googleUpdaterCachePaths = [
+        "Library/Application Support/Google/GoogleUpdater/crx_cache"
+    ]
 
     static func discoverTargets(
         applicationsDir: URL = URL(fileURLWithPath: "/Applications", isDirectory: true),
@@ -81,11 +154,11 @@ enum UpdateBlockerService {
                 mechanism: .microsoftMAU,
                 appPath: hasEdge ? edgeURL.path : mauAppURL.path,
                 isBlocked: blocked,
-                note: "将微软自动更新设为手动模式，关闭后台静默下载；仍可随时手动升级。"
+                note: "停用 EdgeUpdater 定时唤醒任务与微软自动更新，清理已缓存更新包，阻止后台静默下载。"
             ))
         }
 
-        // 2. Google Chrome (Keystone)
+        // 2. Google Chrome (GoogleUpdater + Keystone)
         let chromeURL = applicationsDir.appendingPathComponent("Google Chrome.app")
         if fileManager.fileExists(atPath: chromeURL.path) {
             let blocked = isBlocked(mechanism: .googleKeystone, backend: backend)
@@ -96,7 +169,7 @@ enum UpdateBlockerService {
                 mechanism: .googleKeystone,
                 appPath: chromeURL.path,
                 isBlocked: blocked,
-                note: "通过官方 Keystone 策略将后台检查周期设为 0，关闭自动静默更新。"
+                note: "停用 GoogleUpdater / Keystone 后台定时任务并清理已缓存更新包，阻止静默下载。"
             ))
         }
 
@@ -160,23 +233,44 @@ enum UpdateBlockerService {
             if blocked {
                 backend.setString("Manual", forKey: "HowToCheck", domain: microsoftMAUDomain)
                 backend.setBool(false, forKey: "StartDaemonOnAppLaunch", domain: microsoftMAUDomain)
+                backend.setInteger(0, forKey: "UpdateDefault", domain: microsoftEdgeUpdateDomain)
+                for label in microsoftUpdaterAgents {
+                    backend.setLaunchAgentDisabled(true, label: label)
+                }
+                backend.clearCachedUpdaterPayloads(at: microsoftUpdaterCachePaths)
             } else {
                 backend.setString("AutomaticDownload", forKey: "HowToCheck", domain: microsoftMAUDomain)
                 backend.setBool(true, forKey: "StartDaemonOnAppLaunch", domain: microsoftMAUDomain)
+                backend.setInteger(nil, forKey: "UpdateDefault", domain: microsoftEdgeUpdateDomain)
+                for label in microsoftUpdaterAgents {
+                    backend.setLaunchAgentDisabled(false, label: label)
+                }
             }
         case .googleKeystone:
             if blocked {
                 backend.setInteger(0, forKey: "checkInterval", domain: googleKeystoneDomain)
+                backend.setInteger(0, forKey: "UpdateDefault", domain: googleKeystonePolicyDomain)
+                for label in googleUpdaterAgents {
+                    backend.setLaunchAgentDisabled(true, label: label)
+                }
+                backend.clearCachedUpdaterPayloads(at: googleUpdaterCachePaths)
             } else {
                 backend.setInteger(defaultKeystoneInterval, forKey: "checkInterval", domain: googleKeystoneDomain)
+                backend.setInteger(nil, forKey: "UpdateDefault", domain: googleKeystonePolicyDomain)
+                for label in googleUpdaterAgents {
+                    backend.setLaunchAgentDisabled(false, label: label)
+                }
             }
         case .sparkle(let domain):
             if blocked {
                 backend.setBool(false, forKey: "SUEnableAutomaticChecks", domain: domain)
                 backend.setBool(false, forKey: "SUAutomaticallyUpdate", domain: domain)
+                backend.setBool(false, forKey: "SUDownloadUpdates", domain: domain)
+                backend.clearCachedUpdaterPayloads(at: ["Library/Caches/\(domain)/org.sparkle-project.Sparkle"])
             } else {
                 backend.setBool(true, forKey: "SUEnableAutomaticChecks", domain: domain)
                 backend.setBool(nil, forKey: "SUAutomaticallyUpdate", domain: domain)
+                backend.setBool(nil, forKey: "SUDownloadUpdates", domain: domain)
             }
         }
     }

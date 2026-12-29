@@ -12,8 +12,14 @@ let package = Package(
             name: "Bench",
             path: "Sources/Bench",
             linkerSettings: [
+                .linkedFramework("Accelerate"),
+                .linkedFramework("AVFoundation"),
                 .linkedFramework("Carbon"),
-                .linkedFramework("IOKit")
+                .linkedFramework("IOKit"),
+                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("VideoToolbox"),
+                .linkedFramework("Vision"),
+                .linkedFramework("VisionKit")
             ]
         ),
         .testTarget(

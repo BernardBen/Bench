@@ -8,6 +8,7 @@ import Carbon.HIToolbox
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case summon
     case clipboard
+    case captureRegion
 
     var id: String { rawValue }
 
@@ -15,6 +16,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         switch self {
         case .summon: return "打开工作台"
         case .clipboard: return "剪贴板历史"
+        case .captureRegion: return "区域截图"
         }
     }
 
@@ -22,6 +24,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         switch self {
         case .summon: return "显示或隐藏主窗口"
         case .clipboard: return "在指针附近打开剪贴板面板"
+        case .captureRegion: return "冻结屏幕并框选截图与标注"
         }
     }
 
@@ -29,6 +32,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         switch self {
         case .summon: return "macwindow"
         case .clipboard: return "doc.on.clipboard"
+        case .captureRegion: return "viewfinder"
         }
     }
 
@@ -36,6 +40,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         switch self {
         case .summon: return KeyCombo(keyCode: UInt32(kVK_ANSI_B), carbonModifiers: UInt32(cmdKey | optionKey))
         case .clipboard: return KeyCombo.doubleTap(UInt32(cmdKey))
+        case .captureRegion: return KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: UInt32(optionKey))
         }
     }
 }
@@ -131,13 +136,15 @@ struct DoubleTapModifierDetector {
         poisoned = false
     }
 
-    /// Cancels any in-progress modifier tap (e.g. when a regular key is pressed).
+    /// Cancels any in-progress modifier tap (e.g. when a regular key or mouse click occurs,
+    /// or when a copy command changes the pasteboard).
     mutating func cancelInFlightTap() {
+        let wasHoldingModifier = activeModifier != nil
         activeModifier = nil
         activePressTime = nil
         lastReleasedModifier = nil
         lastReleaseTime = nil
-        poisoned = true
+        poisoned = wasHoldingModifier
     }
 
     mutating func handleFlagsChanged(_ flags: NSEvent.ModifierFlags, at timestamp: TimeInterval) -> NSEvent.ModifierFlags? {
@@ -246,7 +253,7 @@ enum KeyCodeNames {
 /// Preview exposes only the opt-in clipboard shortcut; automated inspection is inert.
 enum ShortcutRegistrationPolicy {
     static func allows(_ action: ShortcutAction, isPreview: Bool, isUIInspection: Bool) -> Bool {
-        !isUIInspection && (!isPreview || action == .clipboard)
+        !isUIInspection && (!isPreview || action == .clipboard || action == .captureRegion)
     }
 }
 
@@ -310,6 +317,7 @@ private final class CarbonShortcutRegistrar {
     private var references: [UInt32: EventHotKeyRef] = [:]
     private var doubleTapBindings: [UInt32: NSEvent.ModifierFlags] = [:]
     private var doubleTapDetector = DoubleTapModifierDetector()
+    private var lastSeenPasteboardChangeCount: Int = NSPasteboard.general.changeCount
     private var globalFlagsMonitor: Any?
     private var localFlagsMonitor: Any?
     private var handler: EventHandlerRef?
@@ -342,18 +350,37 @@ private final class CarbonShortcutRegistrar {
     }
 
     private func installDoubleTapMonitorsIfNeeded() {
+        lastSeenPasteboardChangeCount = NSPasteboard.general.changeCount
+        // Never request Input Monitoring: only include global .keyDown when Accessibility is
+        // already trusted. Pasteboard changeCount + mouse clicks still guard repeated ⌘C / ⌘-click
+        // even without Accessibility.
+        var globalEvents: NSEvent.EventTypeMask = [
+            .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown
+        ]
+        if AXIsProcessTrusted() {
+            globalEvents.insert(.keyDown)
+        }
+        let localEvents: NSEvent.EventTypeMask = [
+            .flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown
+        ]
         if globalFlagsMonitor == nil {
-            globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: globalEvents) { [weak self] event in
+                let type = event.type
                 let flags = event.modifierFlags
                 let timestamp = event.timestamp
                 Task { @MainActor [weak self] in
-                    self?.handleModifierFlags(flags, at: timestamp)
+                    guard let self else { return }
+                    if type == .flagsChanged {
+                        self.handleModifierFlags(flags, at: timestamp)
+                    } else {
+                        self.doubleTapDetector.cancelInFlightTap()
+                    }
                 }
             }
         }
         if localFlagsMonitor == nil {
-            localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
-                if event.type == .keyDown {
+            localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: localEvents) { [weak self] event in
+                if event.type != .flagsChanged {
                     self?.doubleTapDetector.cancelInFlightTap()
                     return event
                 }
@@ -376,6 +403,15 @@ private final class CarbonShortcutRegistrar {
     }
 
     private func handleModifierFlags(_ flags: NSEvent.ModifierFlags, at timestamp: TimeInterval) {
+        let currentPasteboardCount = NSPasteboard.general.changeCount
+        if currentPasteboardCount != lastSeenPasteboardChangeCount {
+            lastSeenPasteboardChangeCount = currentPasteboardCount
+            doubleTapDetector.cancelInFlightTap()
+            // Still let a brand-new bare press start cleanly if this event is a press, not a release.
+            if flags.intersection(DoubleTapModifierDetector.relevantModifiers).isEmpty {
+                return
+            }
+        }
         guard let matched = doubleTapDetector.handleFlagsChanged(flags, at: timestamp) else { return }
         if let (id, _) = doubleTapBindings.first(where: { $0.value == matched }) {
             callback?(id)
@@ -434,6 +470,7 @@ final class ShortcutCenter: ObservableObject {
     private var handlerInstalled = false
 
     private var clipboardModuleActive = false
+    private var captureModuleActive = false
 
     func setClipboardModuleActive(_ active: Bool) {
         clipboardModuleActive = active
@@ -449,8 +486,24 @@ final class ShortcutCenter: ObservableObject {
         }
     }
 
+    func setCaptureModuleActive(_ active: Bool) {
+        captureModuleActive = active
+        if active {
+            apply(combos, actions: [.captureRegion], persist: false)
+        } else {
+            if let registration = registrations.removeValue(forKey: .captureRegion) {
+                reverse[registration.id] = nil
+                dependencies.unregister(registration.id)
+            }
+            registrationErrors[.captureRegion] = nil
+        }
+    }
+
     private func registrationAllowed(for action: ShortcutAction) -> Bool {
-        dependencies.registrationAllowed(action) && (action != .clipboard || clipboardModuleActive)
+        guard dependencies.registrationAllowed(action) else { return false }
+        if action == .clipboard { return clipboardModuleActive }
+        if action == .captureRegion { return captureModuleActive }
+        return true
     }
 
     init(dependencies: ShortcutCenterDependencies) {

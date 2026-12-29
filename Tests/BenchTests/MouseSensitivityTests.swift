@@ -43,4 +43,25 @@ struct MouseSensitivityTests {
         #expect(controller.currentPreset() == .standard)
         #expect(!controller.apply(.turbo))
     }
+
+    @Test func applyPersistsAndReapplyRestoresAfterSleepOrReset() {
+        var systemSpeed: Double = 0.6875
+        var saved: MouseSpeedPreset?
+        let controller = MouseSensitivityController(
+            getSpeed: { systemSpeed },
+            setSpeed: { systemSpeed = $0; return true },
+            loadSavedPreset: { saved },
+            savePreset: { saved = $0 }
+        )
+
+        #expect(!controller.reapplySavedPreset())
+        #expect(controller.apply(.fast))
+        #expect(saved == .fast)
+        #expect(systemSpeed == MouseSpeedPreset.fast.speed)
+
+        // Simulate macOS resetting HIDMouseAcceleration after sleep/wake
+        systemSpeed = 0.6875
+        #expect(controller.reapplySavedPreset())
+        #expect(systemSpeed == MouseSpeedPreset.fast.speed)
+    }
 }

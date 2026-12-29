@@ -463,7 +463,7 @@ enum BluetoothBatteryMerger {
             )
             return BluetoothBatteryDevice(
                 id: record.id,
-                name: LogitechHIDPPCodec.shortDisplayName(record.name),
+                name: record.name,
                 address: record.address,
                 kind: kind,
                 reading: record.reading

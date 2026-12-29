@@ -27,6 +27,7 @@ final class MouseModule: BaseModule {
     private var runtimeSession = MouseRuntimeSession()
     private var checkedPermissions = MouseRuntimePermissions()
     private var conflictTimer: Timer?
+    private var wakeObservers: [NSObjectProtocol] = []
 
     override init(id: ModuleID = .mouse, defaultEnabled: Bool = false) {
         self.permitsRuntime = !RuntimeConfiguration.isUIInspection
@@ -56,24 +57,74 @@ final class MouseModule: BaseModule {
     override func start() {
         guard permitsRuntime, isEnabled, !runtimeSession.isActive else { return }
         let generation = runtimeSession.start()
+        MouseSensitivityController.live.reapplySavedPreset()
         reconcileTap()
         guard runtimeSession.accepts(generation) else { return }
+        installWakeObservers(generation: generation)
         checkConflicts()
         guard runtimeSession.accepts(generation) else { return }
         conflictTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.runtimeSession.accepts(generation) else { return }
                 self.checkConflicts()
+                // Self-heal if macOS quietly invalidated the event tap after sleep/idle.
+                if !self.tap.isInstalled {
+                    self.reconcileTap()
+                }
             }
         }
     }
 
     override func stop() {
         runtimeSession.stop() // shutdown can leave the persisted module switch on
+        removeWakeObservers()
         tap.stop()
         tapInstalled = false
         conflictTimer?.invalidate(); conflictTimer = nil
         setStatus("已暂停")
+    }
+
+    private func installWakeObservers(generation: UInt64) {
+        removeWakeObservers()
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        let names: [Notification.Name] = [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification
+        ]
+        for name in names {
+            let token = wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    self?.recoverAfterWake(generation: generation)
+                }
+            }
+            wakeObservers.append(token)
+        }
+    }
+
+    private func removeWakeObservers() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for token in wakeObservers {
+            wsCenter.removeObserver(token)
+        }
+        wakeObservers.removeAll()
+    }
+
+    private func recoverAfterWake(generation: UInt64) {
+        guard runtimeSession.accepts(generation), isEnabled else { return }
+        // Force-recreate the CGEventTap because WindowServer can drop mach ports across sleep/wake.
+        tap.stop()
+        reconcileTap()
+        MouseSensitivityController.live.reapplySavedPreset()
+        // USB wireless receivers often finish re-enumerating 1-2s after wake; re-apply once more.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, self.runtimeSession.accepts(generation), self.isEnabled else { return }
+            if !self.tap.isInstalled {
+                self.reconcileTap()
+            }
+            MouseSensitivityController.live.reapplySavedPreset()
+        }
     }
 
     /// AppModel forwards actual completed checks, never speculative request results.

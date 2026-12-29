@@ -54,6 +54,7 @@ private final class ShortcutFixture {
 
     func start() {
         center.setClipboardModuleActive(true)
+        center.setCaptureModuleActive(true)
         center.start()
     }
 
@@ -322,23 +323,25 @@ struct ShortcutCenterTests {
         #expect(fixture.active.isEmpty)
         fixture.start()
         let id = try fixture.id(for: custom)
-        #expect(fixture.active.count == 1)
+        #expect(fixture.active.count == 2) // clipboard + captureRegion
         fixture.receiver?(id)
         #expect(fixture.fired == [.clipboard])
         fixture.center.set(ShortcutFixture.custom(121), for: .summon)
         fixture.center.reset(.summon)
-        #expect(fixture.active.count == 1)
+        #expect(fixture.active.count == 2)
         fixture.center.resetAll()
         #expect(fixture.active.values.contains(ShortcutAction.clipboard.defaultCombo))
-        #expect(fixture.active.count == 1)
-        #expect(fixture.attempted.allSatisfy { $0.0 == custom || $0.0 == ShortcutAction.clipboard.defaultCombo })
+        #expect(fixture.active.count == 2)
+        #expect(fixture.attempted.allSatisfy {
+            $0.0 == custom || $0.0 == ShortcutAction.clipboard.defaultCombo || $0.0 == ShortcutAction.captureRegion.defaultCombo
+        })
     }
 
     @Test(arguments: [false, true])
     func clipboardStopUnregistersAndQueuedCallbacksStayInertAfterRestart(isPreview: Bool) throws {
         let fixture = ShortcutFixture()
         fixture.isPreview = isPreview
-        let otherRegistrationCount = isPreview ? 0 : 1
+        let otherRegistrationCount = isPreview ? 1 : 2 // captureRegion (+ summon in production)
         fixture.start()
         let oldID = try fixture.id(for: ShortcutAction.clipboard.defaultCombo)
         fixture.receiver?(oldID)
@@ -365,7 +368,7 @@ struct ShortcutCenterTests {
             for action in ShortcutAction.allCases {
                 #expect(!ShortcutRegistrationPolicy.allows(action, isPreview: preview, isUIInspection: true))
                 #expect(ShortcutRegistrationPolicy.allows(action, isPreview: preview, isUIInspection: false)
-                        == (!preview || action == .clipboard))
+                        == (!preview || action == .clipboard || action == .captureRegion))
             }
         }
     }
@@ -410,6 +413,23 @@ struct ShortcutCenterTests {
         #expect(detector.handleFlagsChanged([], at: 4.10) == nil)
         #expect(detector.handleFlagsChanged(.command, at: 4.20) == nil)
         #expect(detector.handleFlagsChanged([], at: 4.26) == nil)
+
+        // 4b. Repeated ⌘C chords (cancelInFlightTap during ⌘ hold) never trigger ⌘⌘
+        #expect(detector.handleFlagsChanged(.command, at: 5.00) == nil)
+        detector.cancelInFlightTap() // 'C' keyDown or pasteboard change
+        #expect(detector.handleFlagsChanged([], at: 5.08) == nil)
+        #expect(detector.handleFlagsChanged(.command, at: 5.18) == nil)
+        detector.cancelInFlightTap() // second 'C' keyDown or pasteboard change
+        #expect(detector.handleFlagsChanged([], at: 5.26) == nil)
+
+        // 4c. Intervening click/key between taps cancels the pair without poisoning the next real ⌘⌘
+        #expect(detector.handleFlagsChanged(.command, at: 6.00) == nil)
+        #expect(detector.handleFlagsChanged([], at: 6.06) == nil)
+        detector.cancelInFlightTap() // mouse click while no modifier is held
+        #expect(detector.handleFlagsChanged(.command, at: 6.14) == nil)
+        #expect(detector.handleFlagsChanged([], at: 6.20) == nil) // first tap of fresh pair
+        #expect(detector.handleFlagsChanged(.command, at: 6.32) == nil)
+        #expect(detector.handleFlagsChanged([], at: 6.38) == .command) // triggers cleanly
 
         // 5. KeyCombo double-tap display & Codable round-trip
         let cmdDouble = try #require(KeyCombo.doubleTap(modifierFlag: .command))
