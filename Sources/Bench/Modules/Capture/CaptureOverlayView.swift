@@ -71,7 +71,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     private var privacyScanTask: Task<Void, Never>?
     private var resignKeyObserver: NSObjectProtocol?
 
-    private var inlineTextField: NSTextField?
+    private var inlineTextField: CaptureInlineTextEditorView?
     private var inlineTextOrigin: CGPoint = .zero
     private var inlineEditingTool: CaptureTool = .text
     private var inlineEditingExistingIndex: Int?
@@ -857,7 +857,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             if hypot(point.x - item.start.x, point.y - item.start.y) <= 9 { return .startPoint }
             if hypot(point.x - item.end.x, point.y - item.end.y) <= 9 { return .endPoint }
             return nil
-        case .rectangle, .ellipse:
+        case .rectangle, .ellipse, .spotlight:
             let r = item.normalizedRect
             for corner in [CaptureSelectionHandle.topLeft, .topRight, .bottomRight, .bottomLeft] {
                 let c = corner.center(in: r)
@@ -939,44 +939,29 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             toolbar.selectedTextStyle = existing.textStyle
         }
 
-        let fontSize = (tool == .tag) ? max(12, activeSizePreset.fontSize * 0.72) : activeSizePreset.fontSize
-        let fieldW: CGFloat = (tool == .tag) ? 180 : 240
-        let fieldH: CGFloat = ceil(fontSize * 1.45) + 8
-        let clampedX = min(max(bounds.minX + 6, point.x + (tool == .tag ? 8 : 0)), bounds.maxX - fieldW - 6)
-        let clampedY = min(max(bounds.minY + 6, point.y - (tool == .tag ? fieldH * 0.5 : 4)), bounds.maxY - fieldH - 6)
-
-        let tf = NSTextField(frame: NSRect(x: clampedX, y: clampedY, width: fieldW, height: fieldH))
-        tf.stringValue = initialText
-        tf.isBordered = false
-        tf.drawsBackground = true
-        tf.focusRingType = .none
-        tf.placeholderString = (tool == .tag) ? "输入标签，回车确认" : "输入文字，回车确认"
-        tf.delegate = self
-        tf.wantsLayer = true
-        tf.layer?.cornerRadius = 6
-        tf.layer?.borderWidth = 1.2
-        tf.layer?.borderColor = CaptureHUDStyle.accent.withAlphaComponent(0.85).cgColor
-        addSubview(tf)
-        inlineTextField = tf
-        refreshInlineTextAppearance()
-        window?.makeFirstResponder(tf)
+        let editor = CaptureInlineTextEditorView(
+            anchorPoint: point,
+            hostBounds: bounds,
+            tool: tool,
+            initialText: initialText,
+            colorHex: activeColorHex,
+            fontSize: activeSizePreset.fontSize,
+            textStyle: activeTextStyle
+        )
+        editor.onCommit = { [weak self] in self?.commitInlineTextIfNeeded() }
+        editor.onCancel = { [weak self] in self?.cancelInlineText() }
+        addSubview(editor)
+        inlineTextField = editor
+        editor.focusInWindow()
         needsDisplay = true
     }
 
     private func refreshInlineTextAppearance() {
-        guard let tf = inlineTextField else { return }
-        let fontSize = (inlineEditingTool == .tag) ? max(12, activeSizePreset.fontSize * 0.72) : activeSizePreset.fontSize
-        let swatch = CaptureColorSwatch(hex: activeColorHex, name: "")
-        tf.font = .systemFont(ofSize: fontSize, weight: .semibold)
-        tf.frame.size.height = ceil(fontSize * 1.45) + 8
-
-        if inlineEditingTool == .tag || activeTextStyle == .capsule {
-            tf.backgroundColor = swatch.nsColor
-            tf.textColor = swatch.contrastingInkNSColor
-        } else {
-            tf.backgroundColor = NSColor.clear
-            tf.textColor = swatch.nsColor
-        }
+        inlineTextField?.updateAppearance(
+            colorHex: activeColorHex,
+            fontSize: activeSizePreset.fontSize,
+            textStyle: activeTextStyle
+        )
     }
 
     private func commitInlineTextIfNeeded() {
@@ -1120,7 +1105,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         case .arrow, .line:
             drawDot(at: item.start)
             drawDot(at: item.end)
-        case .rectangle, .ellipse:
+        case .rectangle, .ellipse, .spotlight:
             let r = item.normalizedRect
             ctx.saveGState()
             ctx.setStrokeColor(CaptureHUDStyle.accent.withAlphaComponent(0.75).cgColor)

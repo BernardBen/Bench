@@ -28,7 +28,7 @@ private enum CapturePrimarySlot: Int, CaseIterable {
 
     var variants: [CaptureTool] {
         switch self {
-        case .shape: return [.rectangle, .line]
+        case .shape: return [.rectangle, .line, .spotlight]
         case .ellipse: return [.ellipse]
         case .arrow: return [.arrow]
         case .draw: return [.pen, .highlighter]
@@ -41,7 +41,7 @@ private enum CapturePrimarySlot: Int, CaseIterable {
 
     var tooltip: CaptureTooltipInfo {
         switch self {
-        case .shape: return CaptureTooltipInfo(title: "矩形 / 直线", shortcut: "1", detail: "框选重点区域，点击已画图形可调整")
+        case .shape: return CaptureTooltipInfo(title: "矩形 / 直线 / 聚光灯", shortcut: "1", detail: "框选重点、画直线或开启聚光灯压暗背景聚焦")
         case .ellipse: return CaptureTooltipInfo(title: "椭圆 / 圆圈", shortcut: "2", detail: "圈出按钮或关键数值")
         case .arrow: return CaptureTooltipInfo(title: "箭头", shortcut: "3", detail: "箭头与线宽联动，画完可拖动端点")
         case .draw: return CaptureTooltipInfo(title: "画笔 / 荧光笔", shortcut: "4", detail: "自由批注，次栏切荧光笔")
@@ -54,7 +54,7 @@ private enum CapturePrimarySlot: Int, CaseIterable {
 
     static func slot(for tool: CaptureTool) -> CapturePrimarySlot {
         switch tool {
-        case .rectangle, .line: return .shape
+        case .rectangle, .line, .spotlight: return .shape
         case .ellipse: return .ellipse
         case .arrow: return .arrow
         case .pen, .highlighter: return .draw
@@ -71,6 +71,7 @@ private extension CaptureTool {
         switch self {
         case .rectangle: return .rectangle
         case .line: return .line
+        case .spotlight: return .spotlight
         case .ellipse: return .ellipse
         case .arrow: return .arrow
         case .pen: return .pen
@@ -416,7 +417,7 @@ final class CaptureToolbarView: NSView {
             subStack.addArrangedSubview(CaptureHUDStyle.makeSeparator(height: 14))
         }
 
-        if tool != .mosaic && tool != .blur {
+        if tool != .mosaic && tool != .blur && tool != .spotlight {
             for swatch in CaptureColorSwatch.presets {
                 let btn = CaptureHoverButton { [weak self] in
                     self?.selectedColorHex = swatch.hex

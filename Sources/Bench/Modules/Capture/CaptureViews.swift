@@ -94,6 +94,12 @@ struct CaptureSettingsView: View {
                         isOn: $module.terminalPathPasteEnabled
                     )
                     SettingsDivider()
+                    toggleRow(
+                        title: "全局划词翻译（⌥T）",
+                        detail: "默认关闭。开启后在任意应用选中文字按 ⌥T 弹出系统原生离线翻译（需辅助功能权限，关闭时零后台监听）。",
+                        isOn: $module.selectionTranslateEnabled
+                    )
+                    SettingsDivider()
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("默认保存目录")
@@ -159,7 +165,7 @@ struct CaptureSettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     keyRow("单击 / 拖拽", "锁定吸附选区或自由框选（⌘A 全屏选区）")
                     keyRow("S / L / V", "顶部切换「截图 / 长截图 / 录屏」模式")
-                    keyRow("1 – 8", "快速切换矩形、椭圆、箭头、画笔、序号、文字、标签、打码")
+                    keyRow("1 – 8", "快速切换矩形/直线/聚光灯、椭圆、箭头、画笔、序号、文字、标签、打码")
                     keyRow("滚轮 / [ ]", "在控件、窗口与全屏之间切换吸附层级")
                     keyRow("C / ⇧C", "吸色模式下复制 HEX 或 RGB 色值")
                     keyRow("U / Space", "临时开关吸附 / 按住空格拖拽移动选区")

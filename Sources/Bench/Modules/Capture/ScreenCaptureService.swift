@@ -122,6 +122,7 @@ enum ScreenCaptureService {
             config.height = Int(round(CGFloat(display.height) * scale))
             config.showsCursor = false
             config.capturesAudio = false
+            config.colorSpaceName = CGColorSpace.displayP3
 
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         } catch {

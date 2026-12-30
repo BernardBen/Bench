@@ -86,7 +86,7 @@ enum CaptureAnnotationRenderer {
             height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: cropped.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+            space: cropped.colorSpace ?? CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return cropped }
 
@@ -119,7 +119,40 @@ enum CaptureAnnotationRenderer {
         viewSize: CGSize,
         redactionCache: CaptureRedactionCache
     ) {
+        // Render all spotlight cutouts as a single unified dim mask first so multiple spotlights
+        // never dim each other and subsequent arrows/labels remain bright on top.
+        let spotlights = annotations.filter { $0.tool == .spotlight }
+        let validSpotlights = spotlights.filter {
+            let r = $0.normalizedRect
+            return r.width >= 4 && r.height >= 4
+        }
+        if !validSpotlights.isEmpty {
+            ctx.saveGState()
+            let maskPath = CGMutablePath()
+            maskPath.addRect(CGRect(origin: .zero, size: viewSize))
+            for sp in validSpotlights {
+                let r = sp.normalizedRect
+                let cr = min(8.0, min(r.width, r.height) * 0.25)
+                maskPath.addPath(CGPath(roundedRect: r, cornerWidth: cr, cornerHeight: cr, transform: nil))
+            }
+            let dimAlpha = validSpotlights.last?.sizePreset.spotlightDimAlpha ?? 0.52
+            ctx.setFillColor(NSColor.black.withAlphaComponent(dimAlpha).cgColor)
+            ctx.addPath(maskPath)
+            ctx.fillPath(using: .evenOdd)
+
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.88).cgColor)
+            ctx.setLineWidth(1.5)
+            for sp in validSpotlights {
+                let r = sp.normalizedRect
+                let cr = min(8.0, min(r.width, r.height) * 0.25)
+                ctx.addPath(CGPath(roundedRect: r, cornerWidth: cr, cornerHeight: cr, transform: nil))
+                ctx.strokePath()
+            }
+            ctx.restoreGState()
+        }
+
         for annotation in annotations {
+            if annotation.tool == .spotlight { continue }
             ctx.saveGState()
             switch annotation.tool {
             case .rectangle:
@@ -144,6 +177,9 @@ enum CaptureAnnotationRenderer {
                 ctx.move(to: annotation.start)
                 ctx.addLine(to: annotation.end)
                 ctx.strokePath()
+
+            case .spotlight:
+                break
 
             case .arrow:
                 drawArrow(

@@ -97,6 +97,7 @@ final class CaptureRegionStream: NSObject, SCStreamOutput, SCStreamDelegate {
         scCfg.height = geometry.pixelHeight
         scCfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, config.fps)))
         scCfg.pixelFormat = kCVPixelFormatType_32BGRA
+        scCfg.colorSpaceName = CGColorSpace.displayP3
         scCfg.showsCursor = config.showsCursor
         scCfg.capturesAudio = config.capturesAudio
 

@@ -80,6 +80,7 @@ final class ClipboardImageLightboxController {
 
     var onPaste: ((ClipItem) -> Void)?
     var onCopy: ((ClipItem) -> Void)?
+    var onPinToDesktop: ((ClipItem) -> Void)?
     var onDidClose: (() -> Void)?
 
     private var panel: ClipPanel?
@@ -146,6 +147,10 @@ final class ClipboardImageLightboxController {
                 self?.close()
                 self?.onPaste?(item)
             },
+            onPinToDesktop: { [weak self] item in
+                self?.close()
+                self?.onPinToDesktop?(item)
+            },
             onClose: { [weak self] in self?.close() }
         ))
         return panel
@@ -194,6 +199,7 @@ private struct ClipboardImageLightboxView: View {
     @ObservedObject var model: ClipboardImageLightboxModel
     var onCopy: (ClipItem) -> Void
     var onPaste: (ClipItem) -> Void
+    var onPinToDesktop: (ClipItem) -> Void = { _ in }
     var onClose: () -> Void
 
     @State private var dragStartOffset: CGSize?
@@ -260,6 +266,17 @@ private struct ClipboardImageLightboxView: View {
             }
 
             if let item = model.item {
+                Button {
+                    onPinToDesktop(item)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "pin")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("贴图")
+                    }
+                }
+                .buttonStyle(GhostButtonStyle(compact: true))
+                .help("固定为桌面悬浮贴图")
                 Button("复制") { onCopy(item) }
                     .buttonStyle(GhostButtonStyle(compact: true))
                 Button("粘贴") { onPaste(item) }

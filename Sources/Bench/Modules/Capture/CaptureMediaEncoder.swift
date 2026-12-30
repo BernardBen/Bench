@@ -269,8 +269,8 @@ final class CaptureMediaEncoder: @unchecked Sendable {
             self.adaptor = vAdaptor
 
         case .gif:
-            // Cap GIF width at 960px to keep file size crisp and compact.
-            let scale = min(1.0, 960.0 / Double(max(1, pixelWidth)))
+            // Cap GIF width at 720px so ImageIO finalization stays snappy and file size stays compact.
+            let scale = min(1.0, 720.0 / Double(max(1, pixelWidth)))
             let gw = CaptureRecordingOptions.evenDimension(Int(Double(pixelWidth) * scale))
             let gh = CaptureRecordingOptions.evenDimension(Int(Double(pixelHeight) * scale))
             guard let spooler = CaptureGIFDiskSpooler(width: gw, height: gh) else { return nil }

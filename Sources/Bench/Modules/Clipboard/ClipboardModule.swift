@@ -97,11 +97,14 @@ final class ClipboardPanelController: NSObject {
     let model: ClipboardPanelModel
     private let monitor: ClipboardMonitor
 
+    var onPinImageToDesktop: ((CGImage, CGFloat) -> Void)?
+
     private var panel: ClipPanel?
     private lazy var lightbox: ClipboardImageLightboxController = {
         let controller = ClipboardImageLightboxController()
         controller.onCopy = { [weak self] item in self?.copyOnly(item) }
         controller.onPaste = { [weak self] item in self?.paste(item, plain: false) }
+        controller.onPinToDesktop = { [weak self] item in self?.pinImageToDesktop(for: item) }
         controller.onDidClose = { [weak self] in
             if let panel = self?.panel, panel.isVisible {
                 panel.makeKeyAndOrderFront(nil)
@@ -232,7 +235,7 @@ final class ClipboardPanelController: NSObject {
 
     private func makePanel() -> ClipPanel {
         let panel = ClipPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 724, height: 552),
+            contentRect: NSRect(x: 0, y: 0, width: 840, height: 572),
             styleMask: [.borderless, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -273,8 +276,33 @@ final class ClipboardPanelController: NSObject {
             },
             onPreviewImage: { [weak self] item in
                 self?.toggleImagePreview(for: item)
+            },
+            onPinToDesktop: { [weak self] item in
+                self?.pinImageToDesktop(for: item)
             }
         )
+    }
+
+    func pinImageToDesktop(for item: ClipItem) {
+        guard item.kind == .image, let url = store.imageURL(for: item) else { return }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+        let screen = panel?.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let backing = max(1.0, screen?.backingScaleFactor ?? 2.0)
+        // Fit comfortably inside 75% of visible screen if the copied image is huge.
+        var effectiveScale = backing
+        if let visible = screen?.visibleFrame {
+            let maxW = max(240, visible.width * 0.72)
+            let maxH = max(180, visible.height * 0.72)
+            let rawW = CGFloat(cgImage.width) / effectiveScale
+            let rawH = CGFloat(cgImage.height) / effectiveScale
+            if rawW > maxW || rawH > maxH {
+                let ratio = max(rawW / maxW, rawH / maxH)
+                effectiveScale *= ratio
+            }
+        }
+        hide(restoreFocus: false)
+        onPinImageToDesktop?(cgImage, effectiveScale)
     }
 
     func toggleImagePreview(for item: ClipItem) {

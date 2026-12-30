@@ -13,6 +13,7 @@ struct ClipboardPanelView: View {
     var onDelete: (UUID) -> Void
     var onClose: () -> Void
     var onPreviewImage: (ClipItem) -> Void = { _ in }
+    var onPinToDesktop: (ClipItem) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var scheme
     @FocusState private var searchFocused: Bool
@@ -34,7 +35,7 @@ struct ClipboardPanelView: View {
             filterBar
             HStack(spacing: 10) {
                 list(snapshot)
-                    .frame(width: 400)
+                    .frame(width: 324)
                     .background(cardBackground)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
@@ -56,7 +57,7 @@ struct ClipboardPanelView: View {
             .padding(.horizontal, 12)
             footer(selectedItem: selectedItem)
         }
-        .frame(width: 724, height: 552)
+        .frame(width: 840, height: 572)
         .background(panelBackground)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
@@ -318,7 +319,7 @@ struct ClipboardPanelView: View {
                     .help("按 \(quickPasteNumber) 快速粘贴第 \(quickPasteNumber) 条记录")
             }
             if item.pinned {
-                Image(systemName: "pin.fill")
+                Image(systemName: "star.fill")
                     .font(.system(size: 9))
                     .foregroundStyle(BenchTheme.accent.opacity(0.85))
             }
@@ -355,6 +356,7 @@ struct ClipboardPanelView: View {
             }
             if item.kind == .image {
                 Button("放大预览") { onPreviewImage(item) }
+                Button("固定到桌面贴图") { onPinToDesktop(item) }
             }
             Divider()
             Button("复制到剪贴板") { onCopy(item) }
@@ -369,7 +371,7 @@ struct ClipboardPanelView: View {
     private func preview(_ selectedItem: ClipItem?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let item = selectedItem {
-                HStack {
+                HStack(spacing: 8) {
                     HStack(spacing: 6) {
                         Image(systemName: item.kind.icon)
                             .font(.system(size: 10, weight: .semibold))
@@ -380,42 +382,70 @@ struct ClipboardPanelView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(Capsule().fill(item.kind.tint.opacity(0.12)))
+                    .fixedSize()
 
-                    Spacer()
+                    if item.kind == .image, let sizeText = item.imageSize, !sizeText.isEmpty {
+                        Text(sizeText)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(BenchTheme.tertiary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    } else {
+                        Text(Fmt.ago(item.createdAt))
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(BenchTheme.tertiary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+
+                    Spacer(minLength: 4)
+
                     Button {
                         onTogglePin(item.id)
                     } label: {
-                        Image(systemName: item.pinned ? "pin.fill" : "pin")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(item.pinned ? BenchTheme.accent : BenchTheme.tertiary)
+                        Image(systemName: item.pinned ? "star.fill" : "star")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(item.pinned ? BenchTheme.accent : BenchTheme.secondary)
+                            .frame(width: 26, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(item.pinned ? BenchTheme.accentSoft : BenchTheme.controlTrack.opacity(0.55))
+                            )
                     }
                     .buttonStyle(.plain)
-                    .help(item.pinned ? "取消收藏" : "收藏")
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 10)
+                    .help(item.pinned ? "取消收藏 (⌘P)" : "收藏 (⌘P)")
 
-                previewBody(item)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.horizontal, 16)
+                    if item.kind == .image {
+                        Button {
+                            onPinToDesktop(item)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "pin")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text("贴图")
+                            }
+                        }
+                        .buttonStyle(GhostButtonStyle(compact: true))
+                        .help("固定为桌面悬浮贴图")
+                    }
 
-                Spacer(minLength: 6)
-
-                HStack(spacing: 8) {
-                    Button("粘贴") { onPaste(item, false) }
-                        .buttonStyle(PrimaryButtonStyle(tint: BenchTheme.clipboard, compact: true))
                     if let plainTitle = item.plainTextActionTitle {
                         Button(plainTitle) { onPaste(item, true) }
                             .buttonStyle(GhostButtonStyle(compact: true))
                     }
-                    Spacer()
-                    Text(Fmt.ago(item.createdAt))
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(BenchTheme.tertiary)
+
+                    Button("粘贴") { onPaste(item, false) }
+                        .buttonStyle(PrimaryButtonStyle(tint: BenchTheme.clipboard, compact: true))
                 }
-                .padding(16)
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
                 .buttonStyle(.plain)
+
+                previewBody(item)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
             } else {
                 EmptyHint(icon: "eye", title: "选择一条记录预览")
             }
@@ -427,41 +457,42 @@ struct ClipboardPanelView: View {
         switch item.kind {
         case .image:
             if let image = store.image(for: item) {
-                VStack(spacing: 10) {
-                    ZStack(alignment: .topTrailing) {
-                        Image(nsImage: image)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(maxWidth: .infinity, maxHeight: 300)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(BenchTheme.stroke, lineWidth: 0.8)
-                            )
-                            .onTapGesture { onPreviewImage(item) }
-                            .clipHistoryDrag(item: item, store: store)
-                            .help("点击放大预览（或按空格）；按住可直接拖出为 PNG 文件")
-
-                        Button {
-                            onPreviewImage(item)
-                        } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.9))
-                                .frame(width: 24, height: 24)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(Color.black.opacity(0.55))
-                                )
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(BenchTheme.controlTrack.opacity(scheme == .dark ? 0.55 : 0.42))
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(alignment: .topTrailing) {
+                            Button {
+                                onPreviewImage(item)
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .frame(width: 24, height: 24)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                            .fill(Color.black.opacity(0.56))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .padding(6)
+                            .help("放大预览 (Space)")
                         }
-                        .buttonStyle(.plain)
-                        .padding(8)
-                        .help("放大预览 (Space)")
-                    }
-                    Text(item.imageSize ?? "")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(BenchTheme.tertiary)
+                        .padding(10)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(BenchTheme.stroke, lineWidth: 0.8)
+                )
+                .contentShape(Rectangle())
+                .onTapGesture { onPreviewImage(item) }
+                .clipHistoryDrag(item: item, store: store)
+                .help("点击或按空格查看大图；按住可直接拖出为 PNG 文件")
             } else {
                 EmptyHint(icon: "photo", title: "图片文件缺失")
             }

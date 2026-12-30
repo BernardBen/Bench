@@ -12,6 +12,16 @@ final class CaptureRecordingPreviewController: NSObject, NSWindowDelegate {
     private var activeTempURL: URL?
     private var activePlayer: AVPlayer?
     private var loopObserver: NSObjectProtocol?
+    private var keyMonitor: Any?
+
+    /// Writes a recorded video or GIF file to `pasteboard` strictly as a single file URL
+    /// (zero raw image/GIF/TIFF representations) so Lark, WeChat, Finder, and browsers
+    /// always paste it as a real video / animated GIF rather than a static 1-frame image.
+    @discardableResult
+    static func writeRecordingFile(_ url: URL, to pasteboard: NSPasteboard = .general) -> Bool {
+        pasteboard.clearContents()
+        return pasteboard.writeObjects([url as NSURL])
+    }
 
     func present(
         tempFileURL: URL,
@@ -74,12 +84,38 @@ final class CaptureRecordingPreviewController: NSObject, NSWindowDelegate {
         win.center()
 
         self.window = win
+        installKeyMonitor(url: tempFileURL, format: format)
         NSApp.activate(ignoringOtherApps: true)
         win.makeKeyAndOrderFront(nil)
         player?.play()
     }
 
+    private func installKeyMonitor(url: URL, format: CaptureRecordingFormat) {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            guard let self, self.window?.isKeyWindow == true else { return event }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            if flags == .command && (key == "c" || event.keyCode == 36 || event.keyCode == 76) {
+                self.copyAndDeferCleanup(url: url, format: format)
+                return nil
+            }
+            if event.keyCode == 53 { // Esc
+                self.close(deleteTemp: true)
+                return nil
+            }
+            return event
+        }
+    }
+
     func close(deleteTemp: Bool) {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
         if let loopObserver {
             NotificationCenter.default.removeObserver(loopObserver)
             self.loopObserver = nil
@@ -107,26 +143,20 @@ final class CaptureRecordingPreviewController: NSObject, NSWindowDelegate {
     }
 
     private func copyAndDeferCleanup(url: URL, format: CaptureRecordingFormat) {
+        TerminalImagePasteboard.shared.disarm()
         let pb = NSPasteboard.general
-        pb.clearContents()
+        Self.writeRecordingFile(url, to: pb)
 
-        if format == .gif, let data = try? Data(contentsOf: url) {
-            pb.setData(data, forType: NSPasteboard.PasteboardType("com.compuserve.gif"))
-            pb.writeObjects([url as NSURL])
-        } else {
-            pb.writeObjects([url as NSURL])
-        }
-
-        // Keep the temp file alive ONLY while NSPasteboard still references it;
-        // CaptureTempVault deletes it automatically on the next copy or app stop.
-        CaptureTempVault.shared.registerDeferredPasteboardFile(url, changeCount: pb.changeCount)
+        // Retain the staged recording file for 30 minutes (or until app quit) so chat/browser
+        // apps finish async uploads and Clipboard History entries remain valid even after subsequent copies.
+        CaptureTempVault.shared.registerTransientFile(url, retainFor: 1800)
         activeTempURL = nil
         close(deleteTemp: false)
 
         NotificationCenter.default.post(
             name: .benchToast,
             object: ToastMessage(
-                text: "已复制录屏（不会残留到本地文件夹）",
+                text: "已复制\(format.title)文件（可直接 ⌘V 粘贴到飞书/微信/访达）",
                 icon: "doc.on.clipboard",
                 tint: BenchTheme.success
             )
@@ -225,9 +255,9 @@ private struct CaptureRecordingPreviewView: View {
                 Spacer()
                 Button("下载保存…") { onDownload() }
                     .buttonStyle(GhostButtonStyle(compact: true))
-                Button("复制") { onCopy() }
+                Button("复制 (⌘C)") { onCopy() }
                     .buttonStyle(PrimaryButtonStyle(tint: BenchTheme.capture, compact: true))
-                    .keyboardShortcut(.return, modifiers: [.command])
+                    .keyboardShortcut("c", modifiers: [.command])
             }
             .padding(.horizontal, 14)
             .frame(height: 46)

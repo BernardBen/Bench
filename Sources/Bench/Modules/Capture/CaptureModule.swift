@@ -47,6 +47,14 @@ final class CaptureModule: BaseModule {
         }
     }
 
+    @Published var selectionTranslateEnabled: Bool {
+        didSet {
+            guard oldValue != selectionTranslateEnabled else { return }
+            Defaults.captureSelectionTranslateEnabled = selectionTranslateEnabled
+            reconcileSelectionTranslateHotKey()
+        }
+    }
+
     /// Optional hook wired by `AppModel` so Bench's ClipboardMonitor immediately ingests
     /// the canonical screenshot image before any Finder transient re-projection.
     var onDidWriteCanonicalImageToPasteboard: (() -> Void)?
@@ -55,10 +63,13 @@ final class CaptureModule: BaseModule {
     private let pinManager = CapturePinManager()
     private let resultWindow = CaptureResultWindowController()
     private let quickOCR = CaptureQuickOCRController()
+    private let selectionTranslate = CaptureSelectionTranslateController()
+    private let selectionTranslateHotKey = CaptureSelectionTranslateHotKey()
     private let recordingPreview = CaptureRecordingPreviewController()
     private var activeRecording: CaptureRecordingSession?
     private var activeLongShot: CaptureLongShotSession?
     private var captureTask: Task<Void, Never>?
+    private var selectionTranslateTask: Task<Void, Never>?
 
     init(defaultEnabled: Bool = true) {
         self.autoSnapEnabled = Defaults.captureAutoSnap
@@ -67,6 +78,7 @@ final class CaptureModule: BaseModule {
         self.recordingFormat = CaptureRecordingFormat(rawValue: Defaults.captureRecordingFormat) ?? .mp4
         self.recordingSystemAudio = Defaults.captureRecordingSystemAudio
         self.recordingClickRipple = Defaults.captureRecordingClickRipple
+        self.selectionTranslateEnabled = Defaults.captureSelectionTranslateEnabled
         super.init(id: .capture, defaultEnabled: defaultEnabled)
         wireOverlayCallbacks()
     }
@@ -77,12 +89,17 @@ final class CaptureModule: BaseModule {
         guard isEnabled else { return }
         CaptureTempVault.shared.sweepStaleFiles()
         ShortcutCenter.shared.setCaptureModuleActive(true)
+        reconcileSelectionTranslateHotKey()
         setStatus("就绪")
     }
 
     override func stop() {
         captureTask?.cancel()
         captureTask = nil
+        selectionTranslateTask?.cancel()
+        selectionTranslateTask = nil
+        selectionTranslateHotKey.unregister()
+        selectionTranslate.close()
         overlay.dismiss()
         activeRecording?.cancel()
         activeRecording = nil
@@ -96,6 +113,49 @@ final class CaptureModule: BaseModule {
         CaptureTempVault.shared.removeAllDeferredFiles()
         ShortcutCenter.shared.setCaptureModuleActive(false)
         setStatus("已暂停")
+    }
+
+    private func reconcileSelectionTranslateHotKey() {
+        if isEnabled && selectionTranslateEnabled {
+            selectionTranslateHotKey.register { [weak self] in
+                self?.triggerSelectionTranslate()
+            }
+        } else {
+            selectionTranslateHotKey.unregister()
+            selectionTranslate.close()
+        }
+    }
+
+    func triggerSelectionTranslate() {
+        guard isEnabled, selectionTranslateEnabled else { return }
+        guard AXIsProcessTrusted() else {
+            NotificationCenter.default.post(
+                name: .benchToast,
+                object: ToastMessage(
+                    text: "划词翻译需要「辅助功能」权限，请在系统权限页开启",
+                    icon: "hand.raised",
+                    tint: BenchTheme.warning
+                )
+            )
+            return
+        }
+        selectionTranslateTask?.cancel()
+        selectionTranslateTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let selected = await CaptureSelectedTextReader.readSelectedText(),
+                  !Task.isCancelled else {
+                NotificationCenter.default.post(
+                    name: .benchToast,
+                    object: ToastMessage(
+                        text: "未检测到选中的文字，请先划选文本再按 ⌥T",
+                        icon: "translate",
+                        tint: BenchTheme.secondary
+                    )
+                )
+                return
+            }
+            self.selectionTranslate.present(text: selected)
+        }
     }
 
     func startRegionCapture() {
@@ -213,6 +273,9 @@ final class CaptureModule: BaseModule {
             onOCR: { [weak self] img, anchorRect in
                 self?.presentQuickOCR(img, scale: scale, selectionScreenRect: anchorRect)
             },
+            onTranslate: { [weak self] img, s in
+                self?.presentOCR(img, scale: s, mode: .translateInPlace)
+            },
             onSave: { [weak self] img, s in self?.handleSaveImage(img, scale: s) }
         )
     }
@@ -282,7 +345,7 @@ final class CaptureModule: BaseModule {
 
         let options = CaptureRecordingOptions(
             format: activeFormat,
-            fps: activeFormat == .mp4 ? 30 : 12,
+            fps: activeFormat == .mp4 ? 30 : 10,
             captureSystemAudio: recordingSystemAudio,
             showClickRipple: recordingClickRipple
         )

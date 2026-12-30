@@ -64,6 +64,9 @@ final class AppModel: ObservableObject {
         capture.onDidWriteCanonicalImageToPasteboard = { [weak clipboard] in
             clipboard?.monitor.poll()
         }
+        clipboard.panel.onPinImageToDesktop = { [weak capture] image, scale in
+            capture?.pinImage(image, scale: scale)
+        }
 
         showOnboarding = !Defaults.hasCompletedOnboarding
     }

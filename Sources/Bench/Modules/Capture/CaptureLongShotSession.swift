@@ -54,7 +54,7 @@ private final class LongShotFrameBox: @unchecked Sendable {
             height: height,
             bitsPerComponent: 8,
             bytesPerRow: bytesPerRow,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            space: CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: bitmapInfo
         ) else { return nil }
         return ctx.makeImage()
@@ -202,11 +202,13 @@ private final class LongShotIconButton: NSButton {
 
 @MainActor
 private final class LongShotToolbarView: NSView {
+    var onToggleAutoScroll: (() -> Void)?
     var onUndo: (() -> Void)?
     var onFinish: (() -> Void)?
     var onCancel: (() -> Void)?
 
     private let heightLabel = NSTextField(labelWithString: "滚动拼接中…")
+    private let autoScrollBtn = CaptureHoverButton(title: "自动滚动")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -217,6 +219,20 @@ private final class LongShotToolbarView: NSView {
         heightLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         heightLabel.textColor = CaptureHUDStyle.secondaryInk
         heightLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        autoScrollBtn.onAction = { [weak self] in self?.onToggleAutoScroll?() }
+        autoScrollBtn.imagePosition = .imageLeading
+        autoScrollBtn.imageHugsTitle = true
+        autoScrollBtn.font = .systemFont(ofSize: 11, weight: .semibold)
+        autoScrollBtn.layer?.cornerRadius = 7
+        autoScrollBtn.layer?.cornerCurve = .continuous
+        autoScrollBtn.toolTip = "自动向下滚动拼接（移开鼠标或触底自动停止）"
+        autoScrollBtn.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            autoScrollBtn.widthAnchor.constraint(equalToConstant: 78),
+            autoScrollBtn.heightAnchor.constraint(equalToConstant: 26)
+        ])
+        setAutoScrolling(false)
 
         let sep = CaptureHUDStyle.makeSeparator(height: 16)
 
@@ -245,7 +261,7 @@ private final class LongShotToolbarView: NSView {
             action: #selector(finishTapped)
         )
 
-        let stack = NSStackView(views: [heightLabel, sep, undoBtn, cancelBtn, finishBtn])
+        let stack = NSStackView(views: [heightLabel, autoScrollBtn, sep, undoBtn, cancelBtn, finishBtn])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 6
@@ -264,6 +280,18 @@ private final class LongShotToolbarView: NSView {
 
     func update(totalHeight: Int) {
         heightLabel.stringValue = "\(totalHeight) px"
+    }
+
+    func setAutoScrolling(_ active: Bool) {
+        let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        let symbol = active ? "stop.circle.fill" : "arrow.down.circle"
+        let ink = active ? CaptureHUDStyle.activeInk : CaptureHUDStyle.primaryInk
+        autoScrollBtn.title = active ? "停止" : "自动滚动"
+        autoScrollBtn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
+        autoScrollBtn.contentTintColor = ink
+        autoScrollBtn.persistentBackgroundColor = active
+            ? CaptureHUDStyle.activeFill.cgColor
+            : CaptureHUDStyle.secondaryPillFill.cgColor
     }
 
     @objc private func undoTapped() { onUndo?() }
@@ -287,6 +315,13 @@ final class CaptureLongShotSession {
     private var toolbarPanel: NSPanel?
     private var toolbarView: LongShotToolbarView?
     private var isStopping = false
+    private var isAutoScrolling = false
+    private var autoScrollTimer: Timer?
+    private var autoScrollClickMonitor: Any?
+    private var autoScrollStartedAt: Date = .distantPast
+    private var autoScrollAnchorMouse: NSPoint = .zero
+    private var lastObservedHeight: Int = 0
+    private var stalledAutoScrollTicks: Int = 0
 
     init(
         screen: NSScreen,
@@ -317,6 +352,8 @@ final class CaptureLongShotSession {
                 Task { @MainActor [weak self] in
                     let scrollToTop: Bool
                     if case .prependedUp = update.result { scrollToTop = true } else { scrollToTop = false }
+                    self?.lastObservedHeight = update.totalHeight
+                    self?.stalledAutoScrollTicks = 0
                     self?.previewView?.update(preview: update.preview, scrollToTop: scrollToTop)
                     self?.toolbarView?.update(totalHeight: update.totalHeight)
                 }
@@ -449,7 +486,7 @@ final class CaptureLongShotSession {
         self.previewView = pv
 
         // 3. Independent floating action toolbar anchored at selection bottom-right
-        let toolbarSize = NSSize(width: 204, height: 38)
+        let toolbarSize = NSSize(width: 288, height: 38)
         let tx = min(
             max(visible.minX + 8, regionInScreenAppKit.maxX - toolbarSize.width),
             visible.maxX - toolbarSize.width - 8
@@ -478,9 +515,12 @@ final class CaptureLongShotSession {
         tp.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         let tv = LongShotToolbarView(frame: NSRect(origin: .zero, size: toolbarSize))
+        tv.onToggleAutoScroll = { [weak self] in self?.toggleAutoScroll() }
         tv.onUndo = { [weak self] in
             guard let self else { return }
+            self.stopAutoScroll()
             let (h, img) = self.frameBox.undo()
+            self.lastObservedHeight = h
             self.previewView?.update(preview: img)
             self.toolbarView?.update(totalHeight: h)
         }
@@ -492,7 +532,86 @@ final class CaptureLongShotSession {
         self.toolbarView = tv
     }
 
+    private func toggleAutoScroll() {
+        if isAutoScrolling {
+            stopAutoScroll()
+        } else {
+            startAutoScroll()
+        }
+    }
+
+    private func startAutoScroll() {
+        guard !isStopping, !isAutoScrolling else { return }
+        isAutoScrolling = true
+        stalledAutoScrollTicks = 0
+        autoScrollStartedAt = Date()
+        toolbarView?.setAutoScrolling(true)
+
+        // Move pointer cleanly to center of capture region so synthetic wheel events scroll the target view.
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        let centerAppKit = NSPoint(x: regionInScreenAppKit.midX, y: regionInScreenAppKit.midY)
+        let centerQuartz = CGPoint(x: centerAppKit.x, y: primaryHeight - centerAppKit.y)
+        CGWarpMouseCursorPosition(centerQuartz)
+        autoScrollAnchorMouse = NSEvent.mouseLocation
+
+        autoScrollClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isAutoScrolling else { return }
+                if Date().timeIntervalSince(self.autoScrollStartedAt) > 0.25 {
+                    self.stopAutoScroll()
+                }
+            }
+        }
+
+        let timer = Timer(timeInterval: 0.14, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isAutoScrolling, !self.isStopping else { return }
+                let nowMouse = NSEvent.mouseLocation
+                if hypot(nowMouse.x - self.autoScrollAnchorMouse.x, nowMouse.y - self.autoScrollAnchorMouse.y) > 48 {
+                    self.stopAutoScroll()
+                    return
+                }
+                if let ev = CGEvent(
+                    scrollWheelEvent2Source: nil,
+                    units: .pixel,
+                    wheelCount: 1,
+                    wheel1: -56,
+                    wheel2: 0,
+                    wheel3: 0
+                ) {
+                    ev.post(tap: .cghidEventTap)
+                }
+                self.stalledAutoScrollTicks += 1
+                if self.stalledAutoScrollTicks >= 9 {
+                    self.stopAutoScroll()
+                    NotificationCenter.default.post(
+                        name: .benchToast,
+                        object: ToastMessage(
+                            text: "已滚到底部，自动滚动已停止",
+                            icon: "arrow.down.to.line",
+                            tint: BenchTheme.capture
+                        )
+                    )
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        autoScrollTimer = timer
+    }
+
+    private func stopAutoScroll() {
+        isAutoScrolling = false
+        autoScrollTimer?.invalidate()
+        autoScrollTimer = nil
+        if let autoScrollClickMonitor {
+            NSEvent.removeMonitor(autoScrollClickMonitor)
+            self.autoScrollClickMonitor = nil
+        }
+        toolbarView?.setAutoScrolling(false)
+    }
+
     private func teardownOverlays() {
+        stopAutoScroll()
         backdropPanel?.orderOut(nil)
         backdropPanel?.contentView = nil
         backdropPanel = nil

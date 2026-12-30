@@ -377,4 +377,73 @@ struct CaptureModuleTests {
         btn.performClick(nil)
         #expect(fired)
     }
+
+    @Test func spotlightDimsOutsideAndPreservesDisplayP3ColorSpace() throws {
+        let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        guard let ctx = CGContext(
+            data: nil,
+            width: 100,
+            height: 100,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: p3,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            Issue.record("Failed to build P3 canvas")
+            return
+        }
+        ctx.setFillColor(CGColor(colorSpace: p3, components: [1, 1, 1, 1])!)
+        ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+        let base = try #require(ctx.makeImage())
+
+        let spotlight = CaptureAnnotation(
+            tool: .spotlight,
+            start: CGPoint(x: 25, y: 25),
+            end: CGPoint(x: 75, y: 75),
+            lineWidth: CaptureSizePreset.medium.strokeWidth
+        )
+        let composited = try #require(CaptureAnnotationRenderer.renderComposite(
+            baseImage: base,
+            selectionRect: CGRect(x: 0, y: 0, width: 100, height: 100),
+            viewSize: CGSize(width: 100, height: 100),
+            annotations: [spotlight]
+        ))
+
+        // Display P3 color space is preserved end-to-end.
+        #expect(composited.colorSpace?.name == CGColorSpace.displayP3)
+
+        // Focus center stays bright white (~255) while dimmed outer corner drops significantly (< 160).
+        let centerColor = try #require(ScreenCaptureService.sampleColor(
+            in: composited,
+            logicalPoint: CGPoint(x: 50, y: 50),
+            viewSize: CGSize(width: 100, height: 100)
+        ))
+        let outerColor = try #require(ScreenCaptureService.sampleColor(
+            in: composited,
+            logicalPoint: CGPoint(x: 5, y: 5),
+            viewSize: CGSize(width: 100, height: 100)
+        ))
+        #expect(centerColor.red >= 245)
+        #expect(outerColor.red < 160)
+    }
+
+    @MainActor
+    @Test func recordingPasteboardWritesPureFileURLWithoutStaticImageTypes() {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+
+        for ext in ["mp4", "gif"] {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("bench-test-\(UUID().uuidString).\(ext)")
+            let ok = CaptureRecordingPreviewController.writeRecordingFile(url, to: pb)
+            #expect(ok)
+            let types = Set(pb.types?.map(\.rawValue) ?? [])
+            #expect(types.contains(NSPasteboard.PasteboardType.fileURL.rawValue))
+            #expect(!types.contains(NSPasteboard.PasteboardType.tiff.rawValue))
+            #expect(!types.contains(NSPasteboard.PasteboardType.png.rawValue))
+            #expect(!types.contains("com.compuserve.gif"))
+            #expect(pb.pasteboardItems?.count == 1)
+            let readURLs = pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
+            #expect(readURLs.first?.standardizedFileURL == url.standardizedFileURL)
+        }
+    }
 }

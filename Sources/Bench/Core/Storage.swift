@@ -293,13 +293,18 @@ enum Defaults {
     }
 
     static var captureRecordingSystemAudio: Bool {
-        get { store.object(forKey: "capture.recordingSystemAudio") == nil ? true : store.bool(forKey: "capture.recordingSystemAudio") }
+        get { store.object(forKey: "capture.recordingSystemAudio") == nil ? false : store.bool(forKey: "capture.recordingSystemAudio") }
         set { store.set(newValue, forKey: "capture.recordingSystemAudio") }
     }
 
     static var captureRecordingClickRipple: Bool {
         get { store.object(forKey: "capture.recordingClickRipple") == nil ? true : store.bool(forKey: "capture.recordingClickRipple") }
         set { store.set(newValue, forKey: "capture.recordingClickRipple") }
+    }
+
+    static var captureSelectionTranslateEnabled: Bool {
+        get { store.bool(forKey: "capture.selectionTranslateEnabled") }
+        set { store.set(newValue, forKey: "capture.selectionTranslateEnabled") }
     }
 
     static var storageProjectRoots: [String] {

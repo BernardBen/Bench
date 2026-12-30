@@ -51,6 +51,61 @@ private final class RecordingClickRippleView: NSView {
     }
 }
 
+// MARK: - 3-2-1 Recording Countdown HUD (Lark-style)
+
+@MainActor
+private final class RecordingCountdownView: NSView {
+    private let numberLabel = NSTextField(labelWithString: "3")
+    private let hintLabel = NSTextField(labelWithString: "准备录屏")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        let bg = CaptureHUDStyle.makeGlassBackground(frame: bounds, cornerRadius: 22)
+        addSubview(bg)
+
+        numberLabel.font = .monospacedDigitSystemFont(ofSize: 44, weight: .bold)
+        numberLabel.textColor = CaptureHUDStyle.accentColor
+        numberLabel.alignment = .center
+        numberLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        hintLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        hintLabel.textColor = CaptureHUDStyle.secondaryInk
+        hintLabel.alignment = .center
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        bg.addSubview(numberLabel)
+        bg.addSubview(hintLabel)
+        NSLayoutConstraint.activate([
+            numberLabel.centerXAnchor.constraint(equalTo: bg.centerXAnchor),
+            numberLabel.centerYAnchor.constraint(equalTo: bg.centerYAnchor, constant: -9),
+            hintLabel.centerXAnchor.constraint(equalTo: bg.centerXAnchor),
+            hintLabel.topAnchor.constraint(equalTo: numberLabel.bottomAnchor, constant: 0)
+        ])
+    }
+
+    @available(*, unavailable)
+    required convenience init?(coder: NSCoder) { fatalError() }
+
+    func show(step: Int) {
+        numberLabel.stringValue = "\(step)"
+        hintLabel.stringValue = "Esc 取消"
+        guard let layer = numberLabel.layer else { return }
+        layer.removeAllAnimations()
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 1.28
+        scale.toValue = 1.0
+        scale.duration = 0.24
+        scale.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.2
+        fade.toValue = 1.0
+        fade.duration = 0.20
+        layer.add(scale, forKey: "pop")
+        layer.add(fade, forKey: "fade")
+    }
+}
+
 // MARK: - Floating recording HUD bar
 
 @MainActor
@@ -150,6 +205,10 @@ private final class RecordingControlBarView: NSView {
         timerLabel.stringValue = String(format: "%02d:%02d", seconds / 60, seconds % 60)
     }
 
+    func showCountdownStatus(_ step: Int) {
+        timerLabel.stringValue = "倒计时 \(step)"
+    }
+
     @objc private func stopClicked() { onStop?() }
     @objc private func cancelClicked() { onCancel?() }
 }
@@ -179,6 +238,8 @@ final class CaptureRecordingSession {
     private var borderPanel: NSPanel?
     private var ripplePanel: NSPanel?
     private var controlPanel: NSPanel?
+    private var countdownPanel: NSPanel?
+    private var countdownKeyMonitor: Any?
     private var controlBar: RecordingControlBarView?
     private var rippleView: RecordingClickRippleView?
     private var elapsedTimer: Timer?
@@ -216,6 +277,15 @@ final class CaptureRecordingSession {
         encoderBox.encoder = encoder
 
         showOverlays()
+
+        let countdownCompleted = await runPreRecordCountdown()
+        guard countdownCompleted, !isStopping else {
+            teardownUIAndMonitors()
+            encoderBox.encoder?.cancel()
+            encoderBox.encoder = nil
+            return false
+        }
+        controlBar?.updateElapsed(0)
 
         let box = encoderBox
         let stream = CaptureRegionStream(
@@ -276,8 +346,13 @@ final class CaptureRecordingSession {
         regionStream = nil
         encoderBox.encoder = nil
 
-        Task { @MainActor in
+        // Stop ScreenCaptureKit (especially CoreAudio tap teardown, which can take 1–2.5s)
+        // concurrently instead of blocking MP4/GIF finalization — `encoder.finish()` atomically
+        // sets `isFinished = true` so any late stream frames are dropped immediately.
+        Task {
             await activeStream?.stop()
+        }
+        Task { @MainActor in
             let result = await activeEncoder?.finish() ?? (url: nil, error: nil)
             self.onFinished(result.url, result.error)
         }
@@ -396,7 +471,66 @@ final class CaptureRecordingSession {
         }
     }
 
+    private func runPreRecordCountdown() async -> Bool {
+        let size = NSSize(width: 112, height: 104)
+        let cx = regionInScreenAppKit.midX - size.width * 0.5
+        let cy = regionInScreenAppKit.midY - size.height * 0.5
+        let panel = NSPanel(
+            contentRect: NSRect(x: round(cx), y: round(cy), width: size.width, height: size.height),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.ignoresMouseEvents = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+        let view = RecordingCountdownView(frame: NSRect(origin: .zero, size: size))
+        panel.contentView = view
+        panel.orderFrontRegardless()
+        self.countdownPanel = panel
+
+        countdownKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] ev in
+            if ev.keyCode == 53 { // Esc
+                Task { @MainActor [weak self] in self?.cancel() }
+            }
+        }
+
+        defer {
+            if let countdownKeyMonitor {
+                NSEvent.removeMonitor(countdownKeyMonitor)
+                self.countdownKeyMonitor = nil
+            }
+            countdownPanel?.orderOut(nil)
+            countdownPanel?.contentView = nil
+            countdownPanel = nil
+            CATransaction.flush()
+        }
+
+        for step in stride(from: 3, through: 1, by: -1) {
+            if isStopping { return false }
+            view.show(step: step)
+            controlBar?.showCountdownStatus(step)
+            try? await Task.sleep(nanoseconds: 850_000_000)
+            if isStopping { return false }
+        }
+        panel.orderOut(nil)
+        CATransaction.flush()
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        return !isStopping
+    }
+
     private func teardownUIAndMonitors() {
+        if let countdownKeyMonitor {
+            NSEvent.removeMonitor(countdownKeyMonitor)
+            self.countdownKeyMonitor = nil
+        }
+        countdownPanel?.orderOut(nil)
+        countdownPanel?.contentView = nil
+        countdownPanel = nil
         elapsedTimer?.invalidate()
         elapsedTimer = nil
         if let clickMonitor {

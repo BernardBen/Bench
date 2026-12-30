@@ -14,6 +14,7 @@ enum CaptureIconKind {
     // Annotation tools
     case rectangle
     case line
+    case spotlight
     case ellipse
     case arrow
     case pen           // 带笔迹铅笔
@@ -97,6 +98,16 @@ enum CaptureIconFactory {
         case .line:
             ctx.move(to: CGPoint(x: 5.5, y: 18.5))
             ctx.addLine(to: CGPoint(x: 18.5, y: 5.5))
+            ctx.strokePath()
+
+        case .spotlight:
+            // Outer muted frame + bright inner focus window
+            ctx.saveGState()
+            ctx.setStrokeColor(tint.withAlphaComponent(0.45).cgColor)
+            addRoundedRect(CGRect(x: 3.8, y: 4.8, width: 16.4, height: 14.4), radius: 2.5, in: ctx)
+            ctx.strokePath()
+            ctx.restoreGState()
+            addRoundedRect(CGRect(x: 7.4, y: 8.2, width: 9.2, height: 7.6), radius: 1.6, in: ctx)
             ctx.strokePath()
 
         case .ellipse:

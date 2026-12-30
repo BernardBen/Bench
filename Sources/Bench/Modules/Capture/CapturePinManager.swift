@@ -7,12 +7,13 @@ import VisionKit
 
 @MainActor
 private final class CapturePinContentView: NSView, NSDraggingSource {
-    let cgImage: CGImage
+    private(set) var cgImage: CGImage
     let scaleFactor: CGFloat
 
-    var onRequestCopy: (() -> Void)?
-    var onRequestOCR: (() -> Void)?
-    var onRequestSave: (() -> Void)?
+    var onRequestCopy: ((CGImage) -> Void)?
+    var onRequestOCR: ((CGImage) -> Void)?
+    var onRequestTranslate: ((CGImage) -> Void)?
+    var onRequestSave: ((CGImage) -> Void)?
     var onToggleClickThrough: (() -> Void)?
     var onResetScale: (() -> Void)?
     var onRequestClose: (() -> Void)?
@@ -20,16 +21,20 @@ private final class CapturePinContentView: NSView, NSDraggingSource {
     private static let sharedAnalyzer = ImageAnalyzer()
 
     private let imageView = NSImageView()
-    private let nsImage: NSImage
+    private var nsImage: NSImage
     private let liveTextOverlay = ImageAnalysisOverlayView()
     private let hoverBar = NSVisualEffectView()
     private var liveTextButton: CaptureHoverButton?
+    private var annotateButton: CaptureHoverButton?
+    private var annotationOverlay: CapturePinAnnotationOverlay?
     private var liveTextInteractive = false
     private var hasAnalyzedLiveText = false
     private var isMouseInside = false
     private var analysisTask: Task<Void, Never>?
     private var dragStartEvent: NSEvent?
     private var lastStagedDragURL: URL?
+
+    var isAnnotating: Bool { annotationOverlay != nil }
 
     init(frame frameRect: NSRect, cgImage: CGImage, scaleFactor: CGFloat) {
         self.cgImage = cgImage
@@ -66,6 +71,7 @@ private final class CapturePinContentView: NSView, NSDraggingSource {
 
         let contextMenu = NSMenu()
         contextMenu.addItem(makeItem("复制图片", action: #selector(handleCopy)))
+        contextMenu.addItem(makeItem("标注编辑…", action: #selector(handleToggleAnnotate)))
         contextMenu.addItem(makeItem("图上选字（切换）", action: #selector(handleToggleLiveText)))
         contextMenu.addItem(makeItem("识别文字 (OCR)", action: #selector(handleOCR)))
         contextMenu.addItem(makeItem("保存图片…", action: #selector(handleSave)))
@@ -97,15 +103,17 @@ private final class CapturePinContentView: NSView, NSDraggingSource {
         stack.translatesAutoresizingMaskIntoConstraints = false
         hoverBar.addSubview(stack)
 
-        let buttons: [(String, String, Selector, Bool, Bool)] = [
-            ("doc.on.doc", "复制图片", #selector(handleCopy), false, false),
-            ("character.cursor.ibeam", "切换图上选字", #selector(handleToggleLiveText), true, false),
-            ("text.viewfinder", "识别文字", #selector(handleOCR), false, false),
-            ("hand.point.up.left", "鼠标穿透（菜单栏可恢复）", #selector(handleClickThrough), false, false),
-            ("xmark", "关闭贴图 (Esc)", #selector(handleClose), false, true)
+        let buttons: [(String, String, Selector, String?)] = [
+            ("doc.on.doc", "复制图片", #selector(handleCopy), nil),
+            ("pencil.tip.crop.circle", "标注编辑", #selector(handleToggleAnnotate), "annotate"),
+            ("character.cursor.ibeam", "切换图上选字", #selector(handleToggleLiveText), "liveText"),
+            ("text.viewfinder", "识别文字", #selector(handleOCR), nil),
+            ("hand.point.up.left", "鼠标穿透（菜单栏可恢复）", #selector(handleClickThrough), nil),
+            ("xmark", "关闭贴图 (Esc)", #selector(handleClose), "danger")
         ]
         let cfg = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
-        for (symbol, tip, action, isLiveText, isDanger) in buttons {
+        for (symbol, tip, action, role) in buttons {
+            let isDanger = (role == "danger")
             let btn = CaptureHoverButton()
             btn.title = ""
             btn.toolTip = tip
@@ -121,7 +129,8 @@ private final class CapturePinContentView: NSView, NSDraggingSource {
                 btn.widthAnchor.constraint(equalToConstant: 22),
                 btn.heightAnchor.constraint(equalToConstant: 22)
             ])
-            if isLiveText { liveTextButton = btn }
+            if role == "liveText" { liveTextButton = btn }
+            if role == "annotate" { annotateButton = btn }
             stack.addArrangedSubview(btn)
         }
 
@@ -170,16 +179,97 @@ private final class CapturePinContentView: NSView, NSDraggingSource {
         })
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override var mouseDownCanMoveWindow: Bool {
+        !isAnnotating && !liveTextInteractive && !NSEvent.modifierFlags.contains(.command)
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
         if !hoverBar.isHidden, hoverBar.frame.contains(local) {
-            return hoverBar.hitTest(local) ?? hoverBar
+            if let hit = hoverBar.hitTest(local), hit is NSControl {
+                return hit
+            }
+        }
+        if let overlay = annotationOverlay {
+            return overlay.hitTest(local) ?? overlay
         }
         if NSEvent.modifierFlags.contains(.command) || !liveTextInteractive || liveTextOverlay.isHidden {
             return self
         }
         return super.hitTest(point)
+    }
+
+    @objc private func handleToggleAnnotate() {
+        if isAnnotating {
+            endAnnotation(commitImage: nil)
+        } else {
+            beginAnnotation()
+        }
+    }
+
+    func beginAnnotation() {
+        guard !isAnnotating, let hostWindow = window else { return }
+        if liveTextInteractive {
+            liveTextInteractive = false
+            liveTextOverlay.isHidden = true
+            liveTextButton?.persistentBackgroundColor = NSColor.clear.cgColor
+            liveTextButton?.contentTintColor = CaptureHUDStyle.primaryInk
+        }
+
+        let overlay = CapturePinAnnotationOverlay(frame: bounds, baseImage: cgImage, scaleFactor: scaleFactor)
+        overlay.autoresizingMask = [.width, .height]
+        overlay.onCommitAndCopy = { [weak self] composited in
+            guard let self else { return }
+            self.endAnnotation(commitImage: composited)
+            self.onRequestCopy?(composited)
+        }
+        overlay.onCommitAndSave = { [weak self] composited in
+            guard let self else { return }
+            self.endAnnotation(commitImage: composited)
+            self.onRequestSave?(composited)
+        }
+        overlay.onCommitOnly = { [weak self] composited in
+            self?.endAnnotation(commitImage: composited)
+        }
+        overlay.onRequestOCR = { [weak self] composited in
+            self?.onRequestOCR?(composited)
+        }
+        overlay.onRequestTranslate = { [weak self] composited in
+            self?.onRequestTranslate?(composited)
+        }
+        overlay.onCancel = { [weak self] in
+            self?.endAnnotation(commitImage: nil)
+        }
+
+        addSubview(overlay, positioned: .below, relativeTo: hoverBar)
+        annotationOverlay = overlay
+        annotateButton?.persistentBackgroundColor = CaptureHUDStyle.activeFill.cgColor
+        annotateButton?.contentTintColor = CaptureHUDStyle.activeInk
+        overlay.presentToolbar(attachedTo: hostWindow)
+    }
+
+    func endAnnotation(commitImage: CGImage?) {
+        annotationOverlay?.teardown()
+        annotationOverlay?.removeFromSuperview()
+        annotationOverlay = nil
+        annotateButton?.persistentBackgroundColor = NSColor.clear.cgColor
+        annotateButton?.contentTintColor = CaptureHUDStyle.primaryInk
+
+        if let updated = commitImage {
+            self.cgImage = updated
+            self.nsImage = NSImage(
+                cgImage: updated,
+                size: NSSize(
+                    width: CGFloat(updated.width) / self.scaleFactor,
+                    height: CGFloat(updated.height) / self.scaleFactor
+                )
+            )
+            self.imageView.image = self.nsImage
+            self.hasAnalyzedLiveText = false
+        }
     }
 
     @objc private func handleToggleLiveText() {
@@ -271,12 +361,15 @@ private final class CapturePinContentView: NSView, NSDraggingSource {
         return url
     }
 
-    @objc private func handleCopy() { onRequestCopy?() }
-    @objc private func handleOCR() { onRequestOCR?() }
-    @objc private func handleSave() { onRequestSave?() }
+    @objc private func handleCopy() { onRequestCopy?(cgImage) }
+    @objc private func handleOCR() { onRequestOCR?(cgImage) }
+    @objc private func handleSave() { onRequestSave?(cgImage) }
     @objc private func handleClickThrough() { onToggleClickThrough?() }
     @objc private func handleResetScale() { onResetScale?() }
-    @objc private func handleClose() { onRequestClose?() }
+    @objc private func handleClose() {
+        endAnnotation(commitImage: nil)
+        onRequestClose?()
+    }
 }
 
 // MARK: - Pin panel
@@ -299,6 +392,7 @@ final class CapturePinWindow: NSPanel {
         initialFrame: NSRect,
         onCopy: @escaping (CGImage, CGFloat) -> Void,
         onOCR: @escaping (CGImage, NSRect) -> Void,
+        onTranslate: @escaping (CGImage, CGFloat) -> Void,
         onSave: @escaping (CGImage, CGFloat) -> Void
     ) {
         let normScale = max(1.0, scaleFactor)
@@ -317,6 +411,8 @@ final class CapturePinWindow: NSPanel {
         )
         level = .floating
         isFloatingPanel = true
+        isMovable = true
+        isMovableByWindowBackground = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         isOpaque = false
@@ -329,11 +425,12 @@ final class CapturePinWindow: NSPanel {
             cgImage: cgImage,
             scaleFactor: normScale
         )
-        view.onRequestCopy = { onCopy(cgImage, normScale) }
-        view.onRequestOCR = { [weak self] in
-            onOCR(cgImage, self?.frame ?? initialFrame)
+        view.onRequestCopy = { img in onCopy(img, normScale) }
+        view.onRequestOCR = { [weak self] img in
+            onOCR(img, self?.frame ?? initialFrame)
         }
-        view.onRequestSave = { onSave(cgImage, normScale) }
+        view.onRequestTranslate = { img in onTranslate(img, normScale) }
+        view.onRequestSave = { img in onSave(img, normScale) }
         view.onToggleClickThrough = { [weak self] in self?.toggleClickThrough() }
         view.onResetScale = { [weak self] in self?.setZoomScale(1.0) }
         view.onRequestClose = { [weak self] in self?.closePin() }
@@ -354,12 +451,30 @@ final class CapturePinWindow: NSPanel {
     }
 
     override func keyDown(with event: NSEvent) {
+        if let pinView = contentView as? CapturePinContentView, pinView.isAnnotating {
+            super.keyDown(with: event)
+            return
+        }
         if event.keyCode == 53 { // Esc
             closePin()
             return
         }
         if event.charactersIgnoringModifiers?.lowercased() == "p" {
             toggleClickThrough()
+            return
+        }
+        // Arrow-key pixel nudge (1pt, or 10pt with Shift)
+        if [123, 124, 125, 126].contains(Int(event.keyCode)) {
+            let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+            var origin = frame.origin
+            switch event.keyCode {
+            case 123: origin.x -= step
+            case 124: origin.x += step
+            case 125: origin.y -= step
+            case 126: origin.y += step
+            default: break
+            }
+            setFrameOrigin(origin)
             return
         }
         super.keyDown(with: event)
@@ -397,6 +512,7 @@ final class CapturePinWindow: NSPanel {
     }
 
     func closePin() {
+        (contentView as? CapturePinContentView)?.endAnnotation(commitImage: nil)
         orderOut(nil)
         contentView = nil
         onClosed?(pinID)
@@ -417,6 +533,7 @@ final class CapturePinManager {
         initialScreenFrame: NSRect?,
         onCopy: @escaping (CGImage, CGFloat) -> Void,
         onOCR: @escaping (CGImage, NSRect) -> Void,
+        onTranslate: @escaping (CGImage, CGFloat) -> Void,
         onSave: @escaping (CGImage, CGFloat) -> Void
     ) {
         let normScale = max(1.0, scaleFactor)
@@ -445,6 +562,7 @@ final class CapturePinManager {
             initialFrame: frame,
             onCopy: onCopy,
             onOCR: onOCR,
+            onTranslate: onTranslate,
             onSave: onSave
         )
         window.onClosed = { [weak self] id in

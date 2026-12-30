@@ -523,7 +523,7 @@ final class CaptureRecordStartBar: NSView {
     var onStartRecord: (() -> Void)?
     var onCancel: (() -> Void)?
 
-    static let barSize = NSSize(width: 318, height: 40)
+    static let barSize = NSSize(width: 336, height: 40)
 
     private let effectView = NSVisualEffectView()
     private var mp4Btn: CaptureHoverButton!
@@ -556,11 +556,13 @@ final class CaptureRecordStartBar: NSView {
             self?.recordingFormat = .gif
             self?.onFormatChanged?(.gif)
         }
-        audioBtn = makeOption("系统音频", width: 64) { [weak self] in
+        audioBtn = makeOption("系统音频", width: 82) { [weak self] in
             guard let self else { return }
             self.captureSystemAudio.toggle()
             self.onSystemAudioChanged?(self.captureSystemAudio)
         }
+        audioBtn.imagePosition = .imageLeading
+        audioBtn.imageHugsTitle = true
 
         let cancelBtn = CaptureHoverButton { [weak self] in self?.onCancel?() }
         cancelBtn.image = CaptureIconFactory.image(.cancel, pointSize: 15, tint: CaptureHUDStyle.dangerInk)
@@ -627,10 +629,14 @@ final class CaptureRecordStartBar: NSView {
         audioBtn.isEnabled = isMP4
         audioBtn.alphaValue = isMP4 ? 1.0 : 0.4
         let audioOn = isMP4 && captureSystemAudio
+        let speakerCfg = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
+        let speakerSymbol = audioOn ? "speaker.wave.2.fill" : "speaker.slash"
+        audioBtn.image = NSImage(systemSymbolName: speakerSymbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(speakerCfg)
         audioBtn.persistentBackgroundColor = audioOn
-            ? CaptureHUDStyle.secondaryPillFill.cgColor
+            ? CaptureHUDStyle.activeFill.cgColor
             : NSColor.clear.cgColor
-        audioBtn.contentTintColor = audioOn ? CaptureHUDStyle.primaryInk : CaptureHUDStyle.secondaryInk
+        audioBtn.contentTintColor = audioOn ? CaptureHUDStyle.activeInk : CaptureHUDStyle.secondaryInk
     }
 
     private static func whiteRecordDotIcon() -> NSImage {
@@ -760,5 +766,308 @@ final class CaptureInlineBarcodeBubble: NSView {
             object: ToastMessage(text: toast, icon: "qrcode", tint: BenchTheme.capture)
         )
         onActionCompleted?()
+    }
+}
+
+// MARK: - Clean NSTextView-based Inline Text & Callout Tag Editor (Lark / MSnip style)
+
+@MainActor
+private final class CanvasInlineTextView: NSTextView {
+    var placeholderText: String = "输入文字"
+    var placeholderColor: NSColor = NSColor(hex: 0x4C6075, alpha: 0.50)
+    var onCommit: (() -> Void)?
+    var onCancel: (() -> Void)?
+    var onTextMutated: (() -> Void)?
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if string.isEmpty, !placeholderText.isEmpty, let font = self.font {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: placeholderColor
+            ]
+            let pad = textContainer?.lineFragmentPadding ?? 2
+            let origin = NSPoint(x: textContainerOrigin.x + pad, y: textContainerOrigin.y)
+            (placeholderText as NSString).draw(at: origin, withAttributes: attrs)
+        }
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        needsDisplay = true
+        onTextMutated?()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.keyCode == 53 { // Esc
+            onCancel?()
+            return
+        }
+        if event.keyCode == 36 || event.keyCode == 76 { // Return / Enter
+            if flags.contains(.shift) {
+                super.insertNewline(nil)
+            } else {
+                onCommit?()
+            }
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
+@MainActor
+final class CaptureInlineTextEditorView: NSView {
+    override var isFlipped: Bool { true }
+
+    var onCommit: (() -> Void)?
+    var onCancel: (() -> Void)?
+
+    var stringValue: String {
+        get { textView.string }
+        set {
+            textView.string = newValue
+            relayoutToFit()
+        }
+    }
+
+    private let anchorPoint: CGPoint
+    private let hostBounds: CGRect
+    private var tool: CaptureTool
+    private var colorHex: UInt32
+    private var fontSize: CGFloat
+    private var textStyle: CaptureTextStyle
+
+    private let chromeView = InlineTextChromeBackdropView()
+    private let textView: CanvasInlineTextView
+
+    init(
+        anchorPoint: CGPoint,
+        hostBounds: CGRect,
+        tool: CaptureTool,
+        initialText: String,
+        colorHex: UInt32,
+        fontSize: CGFloat,
+        textStyle: CaptureTextStyle
+    ) {
+        self.anchorPoint = anchorPoint
+        self.hostBounds = hostBounds
+        self.tool = tool
+        self.colorHex = colorHex
+        self.fontSize = fontSize
+        self.textStyle = textStyle
+
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(size: NSSize(width: 420, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 2
+        container.widthTracksTextView = false
+        layoutManager.addTextContainer(container)
+        self.textView = CanvasInlineTextView(frame: .zero, textContainer: container)
+
+        super.init(frame: .zero)
+        wantsLayer = true
+        CaptureHUDStyle.applyShadow(to: self)
+
+        addSubview(chromeView)
+
+        textView.string = initialText
+        textView.drawsBackground = false
+        textView.backgroundColor = .clear
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.isVerticallyResizable = false
+        textView.isHorizontallyResizable = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.onCommit = { [weak self] in self?.onCommit?() }
+        textView.onCancel = { [weak self] in self?.onCancel?() }
+        textView.onTextMutated = { [weak self] in self?.relayoutToFit() }
+        addSubview(textView)
+
+        updateAppearance(colorHex: colorHex, fontSize: fontSize, textStyle: textStyle)
+    }
+
+    @available(*, unavailable)
+    required convenience init?(coder: NSCoder) { fatalError() }
+
+    func focusInWindow() {
+        window?.makeFirstResponder(textView)
+        textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
+    }
+
+    func updateAppearance(colorHex: UInt32, fontSize: CGFloat, textStyle: CaptureTextStyle) {
+        self.colorHex = colorHex
+        self.fontSize = fontSize
+        self.textStyle = textStyle
+
+        let swatch = CaptureColorSwatch(hex: colorHex, name: "")
+        let resolvedFontSize = (tool == .tag) ? max(12, fontSize * 0.72) : fontSize
+        let font = NSFont.systemFont(ofSize: resolvedFontSize, weight: .semibold)
+        let isFilled = (tool == .tag || textStyle == .capsule)
+        let ink: NSColor = isFilled ? swatch.contrastingInkNSColor : swatch.nsColor
+
+        textView.font = font
+        textView.textColor = ink
+        textView.insertionPointColor = ink
+        textView.typingAttributes = [.font: font, .foregroundColor: ink]
+        if !textView.string.isEmpty {
+            textView.textStorage?.setAttributes(
+                [.font: font, .foregroundColor: ink],
+                range: NSRange(location: 0, length: (textView.string as NSString).length)
+            )
+        }
+
+        textView.placeholderText = (tool == .tag) ? "输入标签" : "输入文字"
+        if isFilled {
+            textView.placeholderColor = ink.withAlphaComponent(0.55)
+        } else if swatch.luminance > 0.85 {
+            textView.placeholderColor = NSColor.white.withAlphaComponent(0.55)
+        } else {
+            textView.placeholderColor = NSColor(hex: 0x4C6075, alpha: 0.52)
+        }
+
+        let padX: CGFloat = (tool == .tag || textStyle == .capsule) ? 10 : 8
+        let padY: CGFloat = (tool == .tag) ? 5 : 5
+        textView.textContainerInset = NSSize(width: padX, height: padY)
+
+        chromeView.configure(tool: tool, swatch: swatch, textStyle: textStyle)
+        relayoutToFit()
+        textView.needsDisplay = true
+    }
+
+    private func relayoutToFit() {
+        let resolvedFontSize = (tool == .tag) ? max(12, fontSize * 0.72) : fontSize
+        let font = NSFont.systemFont(ofSize: resolvedFontSize, weight: .semibold)
+        let tailW: CGFloat = (tool == .tag) ? 8 : 0
+        let padX = textView.textContainerInset.width
+        let padY = textView.textContainerInset.height
+        let maxAvailW = max(120, hostBounds.width - 16)
+        let maxTextW = max(80, maxAvailW - tailW - padX * 2)
+
+        textView.textContainer?.containerSize = NSSize(width: maxTextW, height: CGFloat.greatestFiniteMagnitude)
+
+        let measuredW: CGFloat
+        let measuredH: CGFloat
+        if textView.string.isEmpty {
+            let phSize = (textView.placeholderText as NSString).size(withAttributes: [.font: font])
+            measuredW = ceil(phSize.width) + 6
+            measuredH = ceil(phSize.height)
+        } else if let lm = textView.layoutManager, let tc = textView.textContainer {
+            lm.ensureLayout(for: tc)
+            let used = lm.usedRect(for: tc)
+            measuredW = ceil(used.width) + 6
+            measuredH = max(ceil(font.ascender - font.descender + font.leading), ceil(used.height))
+        } else {
+            let sz = (textView.string as NSString).size(withAttributes: [.font: font])
+            measuredW = ceil(sz.width) + 6
+            measuredH = ceil(sz.height)
+        }
+
+        let minPillW: CGFloat = (tool == .tag) ? 84 : 92
+        let pillW = min(maxAvailW - tailW, max(minPillW, measuredW + padX * 2 + 8))
+        let boxH = max(28, measuredH + padY * 2)
+        let boxW = tailW + pillW
+
+        var originX: CGFloat
+        var originY: CGFloat
+        if tool == .tag {
+            originX = anchorPoint.x
+            originY = anchorPoint.y - boxH * 0.5
+        } else {
+            originX = anchorPoint.x - padX
+            originY = anchorPoint.y - padY
+        }
+
+        originX = min(max(hostBounds.minX + 6, originX), hostBounds.maxX - boxW - 6)
+        originY = min(max(hostBounds.minY + 6, originY), hostBounds.maxY - boxH - 6)
+
+        self.frame = NSRect(x: round(originX), y: round(originY), width: ceil(boxW), height: ceil(boxH))
+        chromeView.frame = bounds
+        chromeView.needsDisplay = true
+        textView.frame = NSRect(x: tailW, y: -1.5, width: ceil(pillW), height: ceil(boxH) + 2)
+    }
+}
+
+@MainActor
+private final class InlineTextChromeBackdropView: NSView {
+    override var isFlipped: Bool { true }
+
+    private var tool: CaptureTool = .text
+    private var swatch: CaptureColorSwatch = CaptureColorSwatch.presets[0]
+    private var textStyle: CaptureTextStyle = .plain
+
+    func configure(tool: CaptureTool, swatch: CaptureColorSwatch, textStyle: CaptureTextStyle) {
+        self.tool = tool
+        self.swatch = swatch
+        self.textStyle = textStyle
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+
+        if tool == .tag {
+            let tailW: CGFloat = 8
+            let pillRect = CGRect(x: tailW, y: 0.75, width: max(12, bounds.width - tailW - 0.75), height: max(12, bounds.height - 1.5))
+            let r = min(7, pillRect.height * 0.35)
+            let midY = bounds.midY
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: 0.75, y: midY))
+            path.addLine(to: CGPoint(x: pillRect.minX, y: max(pillRect.minY + r, midY - 5.5)))
+            path.addLine(to: CGPoint(x: pillRect.minX, y: pillRect.minY + r))
+            path.addArc(tangent1End: CGPoint(x: pillRect.minX, y: pillRect.minY), tangent2End: CGPoint(x: pillRect.minX + r, y: pillRect.minY), radius: r)
+            path.addLine(to: CGPoint(x: pillRect.maxX - r, y: pillRect.minY))
+            path.addArc(tangent1End: CGPoint(x: pillRect.maxX, y: pillRect.minY), tangent2End: CGPoint(x: pillRect.maxX, y: pillRect.minY + r), radius: r)
+            path.addLine(to: CGPoint(x: pillRect.maxX, y: pillRect.maxY - r))
+            path.addArc(tangent1End: CGPoint(x: pillRect.maxX, y: pillRect.maxY), tangent2End: CGPoint(x: pillRect.maxX - r, y: pillRect.maxY), radius: r)
+            path.addLine(to: CGPoint(x: pillRect.minX + r, y: pillRect.maxY))
+            path.addArc(tangent1End: CGPoint(x: pillRect.minX, y: pillRect.maxY), tangent2End: CGPoint(x: pillRect.minX, y: pillRect.maxY - r), radius: r)
+            path.addLine(to: CGPoint(x: pillRect.minX, y: min(pillRect.maxY - r, midY + 5.5)))
+            path.closeSubpath()
+
+            ctx.setFillColor(swatch.cgColor)
+            ctx.addPath(path)
+            ctx.fillPath()
+            if swatch.luminance > 0.72 {
+                ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.18).cgColor)
+                ctx.setLineWidth(1.0)
+                ctx.addPath(path)
+                ctx.strokePath()
+            }
+            return
+        }
+
+        if textStyle == .capsule {
+            let rect = bounds.insetBy(dx: 0.75, dy: 0.75)
+            let path = CGPath(roundedRect: rect, cornerWidth: 7, cornerHeight: 7, transform: nil)
+            ctx.setFillColor(swatch.cgColor)
+            ctx.addPath(path)
+            ctx.fillPath()
+            if swatch.luminance > 0.72 {
+                ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.18).cgColor)
+                ctx.setLineWidth(1.0)
+                ctx.addPath(path)
+                ctx.strokePath()
+            }
+            return
+        }
+
+        // Plain / Outlined: clean Lark / MSnip rounded editing card (crisp separation from dense text underneath)
+        let rect = bounds.insetBy(dx: 0.75, dy: 0.75)
+        let path = CGPath(roundedRect: rect, cornerWidth: 6, cornerHeight: 6, transform: nil)
+        let fill: NSColor = swatch.luminance > 0.85
+            ? NSColor(hex: 0x1B222D, alpha: 0.84)
+            : NSColor.white.withAlphaComponent(0.92)
+        ctx.setFillColor(fill.cgColor)
+        ctx.addPath(path)
+        ctx.fillPath()
+
+        ctx.setStrokeColor(CaptureHUDStyle.accentColor.withAlphaComponent(0.90).cgColor)
+        ctx.setLineWidth(1.4)
+        ctx.addPath(path)
+        ctx.strokePath()
     }
 }

@@ -9,6 +9,7 @@ enum CaptureTool: String, CaseIterable, Identifiable, Sendable {
     case ellipse
     case arrow
     case line
+    case spotlight
     case pen
     case highlighter
     case stepBadge
@@ -25,6 +26,7 @@ enum CaptureTool: String, CaseIterable, Identifiable, Sendable {
         case .ellipse: return "椭圆"
         case .arrow: return "箭头"
         case .line: return "直线"
+        case .spotlight: return "聚光灯"
         case .pen: return "画笔"
         case .highlighter: return "荧光笔"
         case .stepBadge: return "序号"
@@ -41,6 +43,7 @@ enum CaptureTool: String, CaseIterable, Identifiable, Sendable {
         case .ellipse: return "circle"
         case .arrow: return "arrow.up.right"
         case .line: return "line.diagonal"
+        case .spotlight: return "sun.max"
         case .pen: return "pencil.tip"
         case .highlighter: return "highlighter"
         case .stepBadge: return "1.circle"
@@ -103,7 +106,22 @@ enum CaptureSizePreset: Int, CaseIterable, Equatable, Sendable {
         }
     }
 
+    var spotlightDimAlpha: CGFloat {
+        switch self {
+        case .small: return 0.36
+        case .medium: return 0.52
+        case .large: return 0.68
+        }
+    }
+
     func label(for tool: CaptureTool) -> String {
+        if tool == .spotlight {
+            switch self {
+            case .small: return "浅"
+            case .medium: return "中"
+            case .large: return "深"
+            }
+        }
         let useSizeWords = (tool == .mosaic || tool == .blur || tool == .stepBadge || tool == .text || tool == .tag)
         switch self {
         case .small: return useSizeWords ? "小" : "细"
@@ -326,7 +344,7 @@ struct CaptureAnnotation: Identifiable, Equatable, Sendable {
 
     var isEditableShape: Bool {
         switch tool {
-        case .rectangle, .ellipse, .arrow, .line, .stepBadge, .text, .tag:
+        case .rectangle, .ellipse, .arrow, .line, .spotlight, .stepBadge, .text, .tag:
             return true
         case .pen, .highlighter, .mosaic, .blur:
             return false
@@ -335,7 +353,7 @@ struct CaptureAnnotation: Identifiable, Equatable, Sendable {
 
     var interactiveBounds: CGRect {
         switch tool {
-        case .rectangle, .ellipse, .arrow, .line:
+        case .rectangle, .ellipse, .arrow, .line, .spotlight:
             return normalizedRect
         case .stepBadge:
             return CaptureAnnotationLayout.stepBadgeBounds(center: start, radius: resolvedStepRadius, style: stepBadgeStyle)
@@ -356,7 +374,7 @@ struct CaptureAnnotation: Identifiable, Equatable, Sendable {
 
     func hitTest(point: CGPoint, tolerance: CGFloat = 8.0) -> Bool {
         switch tool {
-        case .rectangle:
+        case .rectangle, .spotlight:
             let r = normalizedRect
             let outer = r.insetBy(dx: -tolerance, dy: -tolerance)
             let inner = r.insetBy(dx: tolerance, dy: tolerance)
